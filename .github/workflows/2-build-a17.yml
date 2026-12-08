@@ -75,7 +75,6 @@ jobs:
           clang --version
 
           cd kernel
-          # Clang 9.0.8 ZSTD_FALLTHROUGH fix
           sed -i 's/#define ZSTD_FALLTHROUGH .*/#define ZSTD_FALLTHROUGH do {} while (0)/' lib/zstd/common/compiler.h || true
 
           make O=out ARCH=arm64 CC=clang \
@@ -84,7 +83,6 @@ jobs:
             CROSS_COMPILE_ARM32=arm-linux-androideabi- \
             exynos9810-${{ inputs.device }}_defconfig
 
-          # Apply Rakuen9810 version tag cleanly
           ./scripts/config --file out/.config --set-str CONFIG_LOCALVERSION "-Rakuen9810-1a"
           ./scripts/config --file out/.config --disable CONFIG_LOCALVERSION_AUTO
 
@@ -114,53 +112,33 @@ jobs:
           cp kernel/out/arch/arm64/boot/Image ak3/Image
           [ -f kernel/out/arch/arm64/boot/dt.img ] && cp kernel/out/arch/arm64/boot/dt.img ak3/dt
 
-          case "$DEVICE" in
-            star2lte)
-              DEV_NAMES="device.name1=star2lte
-device.name2=star2ltexx
-device.name3=star2ltektt
-device.name4=star2lteskt
-device.name5=star2ltelgt"
-              ;;
-            starlte)
-              DEV_NAMES="device.name1=starlte
-device.name2=starltexx
-device.name3=starltektt
-device.name4=starlteskt
-device.name5=starltelgt"
-              ;;
-            crownlte)
-              DEV_NAMES="device.name1=crownlte
-device.name2=crownltexx
-device.name3=crownltektt
-device.name4=crownlteskt
-device.name5=crownltelgt"
-              ;;
-          esac
-
-          cat << EOA > ak3/anykernel.sh
-          ### Rakuen9810Kernel AnyKernel3 Script
-          properties() { '
-          kernel.string=Rakuen9810Kernel (Stage 1a) by cq61tech
-          do.devicecheck=1
-          do.modules=0
-          do.systemless=0
-          do.cleanup=1
-          do.cleanuponabort=0
-          ${DEV_NAMES}
-          supported.versions=
-          supported.patchlevels=
-          '; }
-
-          block=/dev/block/by-name/BOOT;
-          is_slot_device=0;
-          ramdisk_compression=auto;
-
-          . tools/ak3-core.sh;
-
-          split_boot;
-          flash_boot;
-          EOA
+          {
+            printf '%s\n' '### Rakuen9810Kernel AnyKernel3 Script'
+            printf '%s\n' "properties() { '"
+            printf '%s\n' 'kernel.string=Rakuen9810Kernel (Stage 1a) by cq61tech'
+            printf '%s\n' 'do.devicecheck=1'
+            printf '%s\n' 'do.modules=0'
+            printf '%s\n' 'do.systemless=0'
+            printf '%s\n' 'do.cleanup=1'
+            printf '%s\n' 'do.cleanuponabort=0'
+            printf '%s\n' "device.name1=${DEVICE}"
+            printf '%s\n' "device.name2=${DEVICE}xx"
+            printf '%s\n' "device.name3=${DEVICE}ktt"
+            printf '%s\n' "device.name4=${DEVICE}skt"
+            printf '%s\n' "device.name5=${DEVICE}lgt"
+            printf '%s\n' 'supported.versions='
+            printf '%s\n' 'supported.patchlevels='
+            printf '%s\n' "'; }"
+            printf '%s\n' ''
+            printf '%s\n' 'block=/dev/block/by-name/BOOT;'
+            printf '%s\n' 'is_slot_device=0;'
+            printf '%s\n' 'ramdisk_compression=auto;'
+            printf '%s\n' ''
+            printf '%s\n' '. tools/ak3-core.sh;'
+            printf '%s\n' ''
+            printf '%s\n' 'split_boot;'
+            printf '%s\n' 'flash_boot;'
+          } > ak3/anykernel.sh
 
           cd ak3
           zip -r9 "../release_out/Rakuen9810Kernel-1a-${DEVICE}-A17-${DATE}.zip" ./*
