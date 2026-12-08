@@ -1,4 +1,4 @@
-name: "2. Build Rakuen9810Kernel (Stage 1a)"
+name: "2. Build Rakuen9810Kernel"
 
 on:
   workflow_dispatch:
@@ -11,14 +11,22 @@ on:
           - star2lte
           - starlte
           - crownlte
+      variant:
+        description: "Kernel Variant"
+        type: choice
+        default: "Vanilla"
+        options:
+          - Vanilla
+          - BakaSU
+          - SuSFS
       kernel_branch:
-        description: "Kernel source branch"
+        description: "Kernel source branch (Vanilla: rakuen-a17)"
         default: "rakuen-a17"
         required: true
 
 jobs:
   build:
-    name: Build Rakuen9810 (${{ inputs.device }} / A17)
+    name: Build Rakuen9810-${{ inputs.variant }} (${{ inputs.device }} / A17)
     runs-on: ubuntu-22.04
     steps:
       - name: Checkout Rakuen9810 Source
@@ -34,9 +42,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y bc bison build-essential ccache curl flex \
             git libssl-dev libelf-dev libncurses5-dev python3 libtinfo5 \
-            cpio lz4 zstd zip unzip || sudo apt-get install -y bc bison \
+            cpio lz4 zstd dwarves zip unzip || sudo apt-get install -y bc bison \
             build-essential ccache curl flex git libssl-dev libelf-dev \
-            libncurses-dev python3 cpio lz4 zstd zip unzip
+            libncurses-dev python3 cpio lz4 zstd dwarves zip unzip
+          pahole --version
 
       - name: Cache Toolchains
         id: cache-tc
@@ -83,7 +92,7 @@ jobs:
             CROSS_COMPILE_ARM32=arm-linux-androideabi- \
             exynos9810-${{ inputs.device }}_defconfig
 
-          ./scripts/config --file out/.config --set-str CONFIG_LOCALVERSION "-Rakuen9810-1a"
+          ./scripts/config --file out/.config --set-str CONFIG_LOCALVERSION "-Rakuen9810-${{ inputs.variant }}"
           ./scripts/config --file out/.config --disable CONFIG_LOCALVERSION_AUTO
 
           make -j$(nproc --all) O=out ARCH=arm64 CC=clang \
@@ -99,12 +108,13 @@ jobs:
       - name: Package AnyKernel3 ZIP & Raw Outputs
         run: |
           DEVICE="${{ inputs.device }}"
+          VARIANT="${{ inputs.variant }}"
           DATE=$(date +%Y%m%d)
           mkdir -p release_out
 
-          cp kernel/out/arch/arm64/boot/Image release_out/Image-${DEVICE}
+          cp kernel/out/arch/arm64/boot/Image release_out/Image-${DEVICE}-${VARIANT}
           [ -f kernel/out/arch/arm64/boot/dt.img ] && cp kernel/out/arch/arm64/boot/dt.img release_out/dt-${DEVICE}.img
-          [ -f kernel/out/arch/arm64/boot/Image.samsung ] && cp kernel/out/arch/arm64/boot/Image.samsung release_out/Image-${DEVICE}.samsung
+          [ -f kernel/out/arch/arm64/boot/Image.samsung ] && cp kernel/out/arch/arm64/boot/Image.samsung release_out/Image-${DEVICE}-${VARIANT}.samsung
 
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git ak3
           rm -rf ak3/.git ak3/README.md ak3/modules ak3/patch ak3/ramdisk
@@ -112,10 +122,32 @@ jobs:
           cp kernel/out/arch/arm64/boot/Image ak3/Image
           [ -f kernel/out/arch/arm64/boot/dt.img ] && cp kernel/out/arch/arm64/boot/dt.img ak3/dt
 
+          cat << 'EOB' > ak3/banner.txt
+           
+            ,-.       _,---._ __  / \
+           /  )    .-'       `./ /   \
+          (  (   ,'            `/    /|
+           \  `-"             \'\   / |
+            `.              ,  \ \ /  |
+             /`.          ,'-`----Y   |
+            (            ;        |   '
+            |  ,-.    ,-'         |  /
+            |  | (   |            | /
+            )  |  \  `.___________|/
+            `--'   `--'
+           
+          unboxing the zip...
+          hoping kitty didn't chew the boot image...
+           
+          "I saw that was a way to hell,
+           even from the gates of heaven..."
+           
+          EOB
+
           {
             printf '%s\n' '### Rakuen9810Kernel AnyKernel3 Script'
             printf '%s\n' "properties() { '"
-            printf '%s\n' 'kernel.string=Rakuen9810Kernel (Stage 1a) by cq61tech'
+            printf '%s\n' "kernel.string=Rakuen9810Kernel (${VARIANT}) by cq61tech"
             printf '%s\n' 'do.devicecheck=1'
             printf '%s\n' 'do.modules=0'
             printf '%s\n' 'do.systemless=0'
@@ -136,17 +168,19 @@ jobs:
             printf '%s\n' ''
             printf '%s\n' '. tools/ak3-core.sh;'
             printf '%s\n' ''
+            printf '%s\n' 'while IFS= read -r line; do ui_print "$line"; done < "$home/banner.txt";'
+            printf '%s\n' 'sleep 1;'
             printf '%s\n' 'split_boot;'
             printf '%s\n' 'flash_boot;'
           } > ak3/anykernel.sh
 
           cd ak3
-          zip -r9 "../release_out/Rakuen9810Kernel-1a-${DEVICE}-A17-${DATE}.zip" ./*
+          zip -r9 "../release_out/Rakuen9810Kernel-${VARIANT}-${DEVICE}-A17-${DATE}.zip" ./*
           cd ..
           ls -lh release_out/
 
       - name: Upload Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: Rakuen9810Kernel-1a-${{ inputs.device }}-A17
+          name: Rakuen9810Kernel-${{ inputs.variant }}-${{ inputs.device }}-A17
           path: release_out/
