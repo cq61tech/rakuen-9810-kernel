@@ -1,0 +1,32 @@
+name: "1. Sync Kernel Source"
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_branch:
+        description: "Upstream base branch"
+        default: "lineage-24.0"
+        required: true
+      target_branch:
+        description: "Target branch in rakuen-9810-kernel"
+        default: "rakuen-a17"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Pull Base Tree & Push to Rakuen Branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git clone --branch "${{ inputs.upstream_branch }}" --single-branch \
+            https://github.com/ExyHyperBrick/android_kernel_samsung_exynos9810.git upstream
+          cd upstream
+          echo "Latest base commit:"
+          git log -1 --oneline
+          git push "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+            "HEAD:refs/heads/${{ inputs.target_branch }}"

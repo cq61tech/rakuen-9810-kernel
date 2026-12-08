@@ -1,0 +1,174 @@
+name: "2. Build Rakuen9810Kernel (Stage 1a)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      device:
+        description: "Target Device"
+        type: choice
+        default: "star2lte"
+        options:
+          - star2lte
+          - starlte
+          - crownlte
+      kernel_branch:
+        description: "Kernel source branch"
+        default: "rakuen-a17"
+        required: true
+
+jobs:
+  build:
+    name: Build Rakuen9810 (${{ inputs.device }} / A17)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout Rakuen9810 Source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.kernel_branch }}
+          path: kernel
+          fetch-depth: 1
+
+      - name: Install Build Dependencies
+        run: |
+          sudo add-apt-repository universe -y || true
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex \
+            git libssl-dev libelf-dev libncurses5-dev python3 libtinfo5 \
+            cpio lz4 zstd zip unzip || sudo apt-get install -y bc bison \
+            build-essential ccache curl flex git libssl-dev libelf-dev \
+            libncurses-dev python3 cpio lz4 zstd zip unzip
+
+      - name: Cache Toolchains
+        id: cache-tc
+        uses: actions/cache@v4
+        with:
+          path: toolchain
+          key: rakuen-tc-r365631c-gcc49-v1
+
+      - name: Download Clang r365631c & GCC 4.9
+        if: steps.cache-tc.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p toolchain/clang
+          echo "Downloading Clang r365631c..."
+          curl -fSL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/ee5ad7f5229892ff06b476e5b5a11ca1f39bf3a9/clang-r365631c.tar.gz" -o clang.tar.gz \
+            || curl -fSL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android11-release/clang-r365631c.tar.gz" -o clang.tar.gz
+          tar -xzf clang.tar.gz -C toolchain/clang
+          rm -f clang.tar.gz
+
+          echo "Cloning GCC 4.9 binutils..."
+          git clone --depth=1 https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/aarch64/aarch64-linux-android-4.9 -b android11-release toolchain/gcc64
+          git clone --depth=1 https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/arm/arm-linux-androideabi-4.9 -b android11-release toolchain/gcc32
+
+      - name: Compile Rakuen9810Kernel
+        run: |
+          TC_DIR="$(pwd)/toolchain"
+          export PATH="$TC_DIR/clang/bin:$TC_DIR/gcc64/bin:$TC_DIR/gcc32/bin:$PATH"
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-android-
+          export CROSS_COMPILE_ARM32=arm-linux-androideabi-
+          export CLANG_TRIPLE=aarch64-linux-gnu-
+          export CC=clang
+          export KBUILD_BUILD_USER=cq61tech
+          export KBUILD_BUILD_HOST=RakuenCI
+
+          clang --version
+
+          cd kernel
+          # Clang 9.0.8 ZSTD_FALLTHROUGH fix
+          sed -i 's/#define ZSTD_FALLTHROUGH .*/#define ZSTD_FALLTHROUGH do {} while (0)/' lib/zstd/common/compiler.h || true
+
+          make O=out ARCH=arm64 CC=clang \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-android- \
+            CROSS_COMPILE_ARM32=arm-linux-androideabi- \
+            exynos9810-${{ inputs.device }}_defconfig
+
+          # Apply Rakuen9810 version tag cleanly
+          ./scripts/config --file out/.config --set-str CONFIG_LOCALVERSION "-Rakuen9810-1a"
+          ./scripts/config --file out/.config --disable CONFIG_LOCALVERSION_AUTO
+
+          make -j$(nproc --all) O=out ARCH=arm64 CC=clang \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-android- \
+            CROSS_COMPILE_ARM32=arm-linux-androideabi- \
+            KCFLAGS="-Wno-error -Wno-missing-braces" \
+            Image.samsung
+
+          echo "=== Generated Boot Files ==="
+          ls -lh out/arch/arm64/boot/
+
+      - name: Package AnyKernel3 ZIP & Raw Outputs
+        run: |
+          DEVICE="${{ inputs.device }}"
+          DATE=$(date +%Y%m%d)
+          mkdir -p release_out
+
+          cp kernel/out/arch/arm64/boot/Image release_out/Image-${DEVICE}
+          [ -f kernel/out/arch/arm64/boot/dt.img ] && cp kernel/out/arch/arm64/boot/dt.img release_out/dt-${DEVICE}.img
+          [ -f kernel/out/arch/arm64/boot/Image.samsung ] && cp kernel/out/arch/arm64/boot/Image.samsung release_out/Image-${DEVICE}.samsung
+
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git ak3
+          rm -rf ak3/.git ak3/README.md ak3/modules ak3/patch ak3/ramdisk
+
+          cp kernel/out/arch/arm64/boot/Image ak3/Image
+          [ -f kernel/out/arch/arm64/boot/dt.img ] && cp kernel/out/arch/arm64/boot/dt.img ak3/dt
+
+          case "$DEVICE" in
+            star2lte)
+              DEV_NAMES="device.name1=star2lte
+device.name2=star2ltexx
+device.name3=star2ltektt
+device.name4=star2lteskt
+device.name5=star2ltelgt"
+              ;;
+            starlte)
+              DEV_NAMES="device.name1=starlte
+device.name2=starltexx
+device.name3=starltektt
+device.name4=starlteskt
+device.name5=starltelgt"
+              ;;
+            crownlte)
+              DEV_NAMES="device.name1=crownlte
+device.name2=crownltexx
+device.name3=crownltektt
+device.name4=crownlteskt
+device.name5=crownltelgt"
+              ;;
+          esac
+
+          cat << EOA > ak3/anykernel.sh
+          ### Rakuen9810Kernel AnyKernel3 Script
+          properties() { '
+          kernel.string=Rakuen9810Kernel (Stage 1a) by cq61tech
+          do.devicecheck=1
+          do.modules=0
+          do.systemless=0
+          do.cleanup=1
+          do.cleanuponabort=0
+          ${DEV_NAMES}
+          supported.versions=
+          supported.patchlevels=
+          '; }
+
+          block=/dev/block/by-name/BOOT;
+          is_slot_device=0;
+          ramdisk_compression=auto;
+
+          . tools/ak3-core.sh;
+
+          split_boot;
+          flash_boot;
+          EOA
+
+          cd ak3
+          zip -r9 "../release_out/Rakuen9810Kernel-1a-${DEVICE}-A17-${DATE}.zip" ./*
+          cd ..
+          ls -lh release_out/
+
+      - name: Upload Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rakuen9810Kernel-1a-${{ inputs.device }}-A17
+          path: release_out/
