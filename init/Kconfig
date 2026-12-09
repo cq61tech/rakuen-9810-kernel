@@ -2518,4 +2518,11 @@ config ASN1
 config ARCH_HAS_NON_OVERLAPPING_ADDRESS_SPACE
 	bool
 
+config RAKUEN_MODERN_BPF_SPOOF
+	bool "Spoof kernel release to 5.15.178 for modern Android BPF loaders"
+	default y
+	help
+	  Reports 5.15.178 to bpfloader/netbpfload/uprobestatsbpfl/netd for
+	  Android 15-17. Disable for Rakuen Legacy (Android 13-14) builds.
+
 source "kernel/Kconfig.locks"
