@@ -55,6 +55,7 @@ jobs:
           ref: ${{ inputs.kernel_branch }}
           path: kernel
           fetch-depth: 1
+          submodules: recursive
 
       - name: Install Build Dependencies
         run: |
@@ -102,6 +103,7 @@ jobs:
           clang --version
 
           cd kernel
+          [ -e KernelSU/.git ] && (git -C KernelSU fetch --unshallow --tags 2>/dev/null || git -C KernelSU fetch --tags 2>/dev/null || true)
           sed -i 's/#define ZSTD_FALLTHROUGH .*/#define ZSTD_FALLTHROUGH do {} while (0)/' lib/zstd/common/compiler.h || true
 
           make O=out ARCH=arm64 CC=clang \
