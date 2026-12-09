@@ -48,7 +48,7 @@ jobs:
       - id: set-matrix
         run: |
           python3 - << 'PY' >> "$GITHUB_OUTPUT"
-          import json, os
+          import json
 
           edition_in = "${{ inputs.edition }}"
           variant_in = "${{ inputs.variant }}"
@@ -400,15 +400,19 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.release_tag }}
+          REPO: ${{ github.repository }}
         run: |
           ls -lh final_zips/
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" final_zips/*.zip --clobber
-          else
-            gh release create "$TAG" final_zips/*.zip \
-              --title "Rakuen9810Kernel ${TAG}" \
-              --notes $'Unified Exynos 9810 (starlte / star2lte / crownlte) AnyKernel3 packages.
+          cat << 'EON' > release_notes.md
+          Unified Exynos 9810 (starlte / star2lte / crownlte) AnyKernel3 packages.
 
-- **Modern**: Android 15 / 16 / 17
-- **Legacy**: Android 13 / 14 (Lite, without 5.15 BPF uname spoof / BTF debug overhead)'
+          - **Modern**: Android 15 / 16 / 17
+          - **Legacy**: Android 13 / 14 (Lite, without 5.15 BPF uname spoof / BTF debug overhead)
+          EON
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" final_zips/*.zip -R "$REPO" --clobber
+          else
+            gh release create "$TAG" final_zips/*.zip -R "$REPO" \
+              --title "Rakuen9810Kernel ${TAG}" \
+              --notes-file release_notes.md
           fi
