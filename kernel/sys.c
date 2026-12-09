@@ -1268,6 +1268,7 @@ SYSCALL_DEFINE1(newuname, struct new_utsname __user *, name)
 
 	down_read(&uts_sem);
 	memcpy(&tmp, utsname(), sizeof(tmp));
+#ifdef CONFIG_RAKUEN_MODERN_BPF_SPOOF
 	if (!strcmp(current->comm, "bpfloader") ||
 	    !strcmp(current->comm, "netbpfload") ||
 	    !strcmp(current->comm, "uprobestatsbpfl") ||
@@ -1278,6 +1279,7 @@ SYSCALL_DEFINE1(newuname, struct new_utsname __user *, name)
 				 current->comm, current->pid, tmp.release);
 		}
 	}
+#endif
 	up_read(&uts_sem);
 	if (copy_to_user(name, &tmp, sizeof(tmp)))
 		return -EFAULT;
