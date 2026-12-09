@@ -3,8 +3,25 @@ name: "2. Build Rakuen9810Kernel"
 on:
   workflow_dispatch:
     inputs:
+      edition:
+        description: "Kernel Edition (Modern: A15-17 | Legacy: A13-14 Lite)"
+        type: choice
+        default: "All"
+        options:
+          - All
+          - Modern
+          - Legacy
+      variant:
+        description: "Kernel Variant"
+        type: choice
+        default: "All"
+        options:
+          - All
+          - Vanilla
+          - BakaSU
+          - SuSFS
       target:
-        description: "Build Target (unified = all 3 devices in 1 ZIP)"
+        description: "Build Target (unified = starlte + star2lte + crownlte in 1 ZIP)"
         type: choice
         default: "unified"
         options:
@@ -12,47 +29,75 @@ on:
           - star2lte
           - starlte
           - crownlte
-      variant:
-        description: "Kernel Variant"
-        type: choice
-        default: "Vanilla"
-        options:
-          - Vanilla
-          - BakaSU
-          - SuSFS
-      kernel_branch:
-        description: "Kernel source branch (Vanilla: rakuen-a17)"
-        default: "rakuen-a17"
-        required: true
+      release_tag:
+        description: "Optional GitHub Release tag (e.g. v1.0). Leave empty for Artifacts only"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
 
 jobs:
   setup:
     name: Prepare Build Matrix
     runs-on: ubuntu-22.04
     outputs:
-      devices: ${{ steps.set-matrix.outputs.devices }}
+      build_matrix: ${{ steps.set-matrix.outputs.build_matrix }}
+      package_matrix: ${{ steps.set-matrix.outputs.package_matrix }}
     steps:
       - id: set-matrix
         run: |
-          if [ "${{ inputs.target }}" = "unified" ]; then
-            echo 'devices=["starlte","star2lte","crownlte"]' >> "$GITHUB_OUTPUT"
-          else
-            echo 'devices=["${{ inputs.target }}"]' >> "$GITHUB_OUTPUT"
-          fi
+          python3 - << 'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+
+          edition_in = "${{ inputs.edition }}"
+          variant_in = "${{ inputs.variant }}"
+          target_in = "${{ inputs.target }}"
+
+          editions = ["Modern", "Legacy"] if edition_in == "All" else [edition_in]
+          variants = ["Vanilla", "BakaSU", "SuSFS"] if variant_in == "All" else [variant_in]
+          devices = ["starlte", "star2lte", "crownlte"] if target_in == "unified" else [target_in]
+
+          branch_map = {
+              "Vanilla": "rakuen-a17",
+              "BakaSU": "rakuen-a17-bakasu",
+              "SuSFS": "rakuen-a17-susfs",
+          }
+
+          build_list = [
+              {
+                  "edition": ed,
+                  "variant": var,
+                  "branch": branch_map[var],
+                  "device": dev,
+              }
+              for ed in editions
+              for var in variants
+              for dev in devices
+          ]
+          pkg_list = [
+              {"edition": ed, "variant": var}
+              for ed in editions
+              for var in variants
+          ]
+
+          print("build_matrix=" + json.dumps(build_list))
+          print("package_matrix=" + json.dumps(pkg_list))
+          PY
 
   build:
-    name: Compile ${{ inputs.variant }} (${{ matrix.device }})
+    name: Compile ${{ matrix.edition }}-${{ matrix.variant }} (${{ matrix.device }})
     needs: setup
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
       matrix:
-        device: ${{ fromJson(needs.setup.outputs.devices) }}
+        include: ${{ fromJson(needs.setup.outputs.build_matrix) }}
     steps:
       - name: Checkout Rakuen9810 Source
         uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.kernel_branch }}
+          ref: ${{ matrix.branch }}
           path: kernel
           fetch-depth: 1
           submodules: recursive
@@ -66,7 +111,6 @@ jobs:
             cpio lz4 zstd dwarves zip unzip || sudo apt-get install -y bc bison \
             build-essential ccache curl flex git libssl-dev libelf-dev \
             libncurses-dev python3 cpio lz4 zstd dwarves zip unzip
-          pahole --version
 
       - name: Cache Toolchains
         id: cache-tc
@@ -100,7 +144,8 @@ jobs:
           export KBUILD_BUILD_USER=cq61tech
           export KBUILD_BUILD_HOST=RakuenCI
 
-          clang --version
+          EDITION="${{ matrix.edition }}"
+          VARIANT="${{ matrix.variant }}"
 
           cd kernel
           [ -e KernelSU/.git ] && (git -C KernelSU fetch --unshallow --tags 2>/dev/null || git -C KernelSU fetch --tags 2>/dev/null || true)
@@ -112,8 +157,27 @@ jobs:
             CROSS_COMPILE_ARM32=arm-linux-androideabi- \
             exynos9810-${{ matrix.device }}_defconfig
 
-          ./scripts/config --file out/.config --set-str CONFIG_LOCALVERSION "-Rakuen9810-${{ inputs.variant }}"
+          ./scripts/config --file out/.config --set-str CONFIG_LOCALVERSION "-Rakuen9810-${EDITION}-${VARIANT}"
           ./scripts/config --file out/.config --disable CONFIG_LOCALVERSION_AUTO
+
+          if [ "$EDITION" = "Legacy" ]; then
+            ./scripts/config --file out/.config --disable CONFIG_RAKUEN_MODERN_BPF_SPOOF
+            ./scripts/config --file out/.config --disable CONFIG_DEBUG_INFO_BTF
+            ./scripts/config --file out/.config --disable CONFIG_DEBUG_INFO
+            ./scripts/config --file out/.config --disable CONFIG_DEBUG_INFO_DWARF4
+            ./scripts/config --file out/.config --disable CONFIG_DEBUG_ATOMIC_SLEEP
+            ./scripts/config --file out/.config --disable CONFIG_DEBUG_LIST
+          else
+            ./scripts/config --file out/.config --enable CONFIG_RAKUEN_MODERN_BPF_SPOOF
+          fi
+
+          make O=out ARCH=arm64 CC=clang \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-android- \
+            CROSS_COMPILE_ARM32=arm-linux-androideabi- \
+            olddefconfig
+
+          grep -E "^(# )?CONFIG_(LOCALVERSION|RAKUEN_MODERN_BPF_SPOOF|DEBUG_INFO_BTF|KSU|KSU_SUSFS)=" out/.config || true
 
           make -j$(nproc --all) O=out ARCH=arm64 CC=clang \
             CLANG_TRIPLE=aarch64-linux-gnu- \
@@ -127,31 +191,42 @@ jobs:
           [ -f out/arch/arm64/boot/dt.img ] && cp out/arch/arm64/boot/dt.img ../staged_out/dt.img
           ls -lh ../staged_out/
 
-      - name: Upload Per-Device Raw Files
+      - name: Upload Per-Device Intermediate Files
         uses: actions/upload-artifact@v4
         with:
-          name: raw-${{ matrix.device }}
+          name: raw-${{ matrix.edition }}-${{ matrix.variant }}-${{ matrix.device }}
           path: staged_out/
           retention-days: 1
 
   package:
-    name: Package Unified ZIP & Raw Images (${{ inputs.variant }})
+    name: Package ${{ matrix.edition }}-${{ matrix.variant }} ZIP
     needs: build
     runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.setup.outputs.package_matrix) }}
     steps:
       - name: Download Built Device Outputs
         uses: actions/download-artifact@v4
         with:
-          pattern: raw-*
+          pattern: raw-${{ matrix.edition }}-${{ matrix.variant }}-*
           path: staged
 
       - name: Build Unified AnyKernel3 ZIP
         run: |
           sudo apt-get update && sudo apt-get install -y zip unzip
-          VARIANT="${{ inputs.variant }}"
+          EDITION="${{ matrix.edition }}"
+          VARIANT="${{ matrix.variant }}"
           TARGET="${{ inputs.target }}"
           DATE=$(date +%Y%m%d)
           mkdir -p release_out
+
+          if [ "$EDITION" = "Legacy" ]; then
+            TARGET_ANDROID="Android 13 / 14 (Legacy Lite)"
+          else
+            TARGET_ANDROID="Android 15 / 16 / 17 (Modern)"
+          fi
 
           case "$VARIANT" in
             Vanilla)
@@ -163,7 +238,7 @@ jobs:
               MAGISK_LINE="NO_MAGISK_CHECK=1;"
               ;;
             SuSFS)
-              VARIANT_DESC="BakaSU + SuSFS"
+              VARIANT_DESC="BakaSU + SuSFS v2.3.0"
               MAGISK_LINE="NO_MAGISK_CHECK=1;"
               ;;
             *)
@@ -176,12 +251,11 @@ jobs:
           rm -rf ak3/.git ak3/README.md ak3/modules ak3/patch ak3/ramdisk
 
           for d in starlte star2lte crownlte; do
-            if [ -f "staged/raw-${d}/Image" ]; then
+            SRC_DIR="staged/raw-${EDITION}-${VARIANT}-${d}"
+            if [ -f "${SRC_DIR}/Image" ]; then
               mkdir -p "ak3/devices/${d}"
-              cp "staged/raw-${d}/Image" "ak3/devices/${d}/Image"
-              [ -f "staged/raw-${d}/dt.img" ] && cp "staged/raw-${d}/dt.img" "ak3/devices/${d}/dt"
-              cp "staged/raw-${d}/Image" "release_out/Image-${d}-${VARIANT}"
-              [ -f "staged/raw-${d}/dt.img" ] && cp "staged/raw-${d}/dt.img" "release_out/dt-${d}.img"
+              cp "${SRC_DIR}/Image" "ak3/devices/${d}/Image"
+              [ -f "${SRC_DIR}/dt.img" ] && cp "${SRC_DIR}/dt.img" "ak3/devices/${d}/dt"
             fi
           done
 
@@ -208,7 +282,7 @@ jobs:
           cat << 'EOS' > ak3/anykernel.sh
           ### Rakuen9810Kernel Unified AnyKernel3 Script
           properties() { '
-          kernel.string=Rakuen9810Kernel (__VARIANT__) by cq61tech
+          kernel.string=Rakuen9810Kernel (__EDITION__ / __VARIANT__) by cq61tech
           do.devicecheck=0
           do.modules=0
           do.systemless=0
@@ -258,9 +332,10 @@ jobs:
 
           ui_print "--------------------------------------";
           ui_print " Kernel     : Rakuen9810Kernel";
+          ui_print " Edition    : __EDITION__";
           ui_print " Variant    : __VARIANT_DESC__";
           ui_print " Base       : Linux 4.9.337 (Exy9810)";
-          ui_print " Target     : Android 17 (LOS 24.0)";
+          ui_print " Target     : __TARGET_ANDROID__";
           ui_print " Device     : $MODEL_NAME";
           ui_print " Bootloader : ${BL:-fallback}";
           ui_print " Maintainer : cq61tech";
@@ -284,15 +359,17 @@ jobs:
           EOS
 
           sed -i \
+            -e "s|__EDITION__|${EDITION}|g" \
             -e "s|__VARIANT__|${VARIANT}|g" \
             -e "s|__VARIANT_DESC__|${VARIANT_DESC}|g" \
+            -e "s|__TARGET_ANDROID__|${TARGET_ANDROID}|g" \
             -e "s|__MAGISK_LINE__|${MAGISK_LINE}|g" \
             ak3/anykernel.sh
 
           if [ "$TARGET" = "unified" ]; then
-            ZIP_NAME="Rakuen9810Kernel-${VARIANT}-Unified9810-A17-${DATE}.zip"
+            ZIP_NAME="Rakuen9810Kernel-${EDITION}-${VARIANT}-Unified9810-${DATE}.zip"
           else
-            ZIP_NAME="Rakuen9810Kernel-${VARIANT}-${TARGET}-A17-${DATE}.zip"
+            ZIP_NAME="Rakuen9810Kernel-${EDITION}-${VARIANT}-${TARGET}-${DATE}.zip"
           fi
 
           cd ak3
@@ -300,8 +377,35 @@ jobs:
           cd ..
           ls -lh release_out/
 
-      - name: Upload Final Release Package
+      - name: Upload Unified ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: Rakuen9810Kernel-${{ inputs.variant }}-${{ inputs.target }}-A17
-          path: release_out/
+          name: Rakuen9810Kernel-${{ matrix.edition }}-${{ matrix.variant }}-${{ inputs.target }}
+          path: release_out/*.zip
+
+  release:
+    name: Publish GitHub Release (${{ inputs.release_tag }})
+    if: ${{ inputs.release_tag != '' }}
+    needs: package
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download All Unified ZIPs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: Rakuen9810Kernel-*
+          path: final_zips
+          merge-multiple: true
+
+      - name: Create or Update Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          ls -lh final_zips/
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" final_zips/*.zip --clobber
+          else
+            gh release create "$TAG" final_zips/*.zip \
+              --title "Rakuen9810Kernel ${TAG}" \
+              --notes "Unified Exynos 9810 (starlte / star2lte / crownlte) AnyKernel3 packages.\n\n- **Modern**: Android 15 / 16 / 17\n- **Legacy**: Android 13 / 14 (Lite, without 5.15 BPF uname spoof / BTF debug overhead)"
+          fi
