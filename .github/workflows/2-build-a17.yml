@@ -200,7 +200,7 @@ jobs:
 
   package:
     name: Package ${{ matrix.edition }}-${{ matrix.variant }} ZIP
-    needs: build
+    needs: [setup, build]
     runs-on: ubuntu-22.04
     strategy:
       fail-fast: false
@@ -407,5 +407,8 @@ jobs:
           else
             gh release create "$TAG" final_zips/*.zip \
               --title "Rakuen9810Kernel ${TAG}" \
-              --notes "Unified Exynos 9810 (starlte / star2lte / crownlte) AnyKernel3 packages.\n\n- **Modern**: Android 15 / 16 / 17\n- **Legacy**: Android 13 / 14 (Lite, without 5.15 BPF uname spoof / BTF debug overhead)"
+              --notes $'Unified Exynos 9810 (starlte / star2lte / crownlte) AnyKernel3 packages.
+
+- **Modern**: Android 15 / 16 / 17
+- **Legacy**: Android 13 / 14 (Lite, without 5.15 BPF uname spoof / BTF debug overhead)'
           fi
