@@ -3,11 +3,12 @@ name: "2. Build Rakuen9810Kernel"
 on:
   workflow_dispatch:
     inputs:
-      device:
-        description: "Target Device"
+      target:
+        description: "Build Target (unified = all 3 devices in 1 ZIP)"
         type: choice
-        default: "star2lte"
+        default: "unified"
         options:
+          - unified
           - star2lte
           - starlte
           - crownlte
@@ -25,9 +26,28 @@ on:
         required: true
 
 jobs:
-  build:
-    name: Build Rakuen9810-${{ inputs.variant }} (${{ inputs.device }} / A17)
+  setup:
+    name: Prepare Build Matrix
     runs-on: ubuntu-22.04
+    outputs:
+      devices: ${{ steps.set-matrix.outputs.devices }}
+    steps:
+      - id: set-matrix
+        run: |
+          if [ "${{ inputs.target }}" = "unified" ]; then
+            echo 'devices=["starlte","star2lte","crownlte"]' >> "$GITHUB_OUTPUT"
+          else
+            echo 'devices=["${{ inputs.target }}"]' >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    name: Compile ${{ inputs.variant }} (${{ matrix.device }})
+    needs: setup
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        device: ${{ fromJson(needs.setup.outputs.devices) }}
     steps:
       - name: Checkout Rakuen9810 Source
         uses: actions/checkout@v4
@@ -58,13 +78,11 @@ jobs:
         if: steps.cache-tc.outputs.cache-hit != 'true'
         run: |
           mkdir -p toolchain/clang
-          echo "Downloading Clang r365631c..."
           curl -fSL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/ee5ad7f5229892ff06b476e5b5a11ca1f39bf3a9/clang-r365631c.tar.gz" -o clang.tar.gz \
             || curl -fSL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android11-release/clang-r365631c.tar.gz" -o clang.tar.gz
           tar -xzf clang.tar.gz -C toolchain/clang
           rm -f clang.tar.gz
 
-          echo "Cloning GCC 4.9 binutils..."
           git clone --depth=1 https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/aarch64/aarch64-linux-android-4.9 -b android11-release toolchain/gcc64
           git clone --depth=1 https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/arm/arm-linux-androideabi-4.9 -b android11-release toolchain/gcc32
 
@@ -90,7 +108,7 @@ jobs:
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-android- \
             CROSS_COMPILE_ARM32=arm-linux-androideabi- \
-            exynos9810-${{ inputs.device }}_defconfig
+            exynos9810-${{ matrix.device }}_defconfig
 
           ./scripts/config --file out/.config --set-str CONFIG_LOCALVERSION "-Rakuen9810-${{ inputs.variant }}"
           ./scripts/config --file out/.config --disable CONFIG_LOCALVERSION_AUTO
@@ -102,28 +120,70 @@ jobs:
             KCFLAGS="-Wno-error -Wno-missing-braces" \
             Image.samsung
 
-          echo "=== Generated Boot Files ==="
-          ls -lh out/arch/arm64/boot/
+          mkdir -p ../staged_out
+          cp out/arch/arm64/boot/Image ../staged_out/Image
+          [ -f out/arch/arm64/boot/dt.img ] && cp out/arch/arm64/boot/dt.img ../staged_out/dt.img
+          ls -lh ../staged_out/
 
-      - name: Package AnyKernel3 ZIP & Raw Outputs
+      - name: Upload Per-Device Raw Files
+        uses: actions/upload-artifact@v4
+        with:
+          name: raw-${{ matrix.device }}
+          path: staged_out/
+          retention-days: 1
+
+  package:
+    name: Package Unified ZIP & Raw Images (${{ inputs.variant }})
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download Built Device Outputs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: raw-*
+          path: staged
+
+      - name: Build Unified AnyKernel3 ZIP
         run: |
-          DEVICE="${{ inputs.device }}"
+          sudo apt-get update && sudo apt-get install -y zip unzip
           VARIANT="${{ inputs.variant }}"
+          TARGET="${{ inputs.target }}"
           DATE=$(date +%Y%m%d)
           mkdir -p release_out
 
-          cp kernel/out/arch/arm64/boot/Image release_out/Image-${DEVICE}-${VARIANT}
-          [ -f kernel/out/arch/arm64/boot/dt.img ] && cp kernel/out/arch/arm64/boot/dt.img release_out/dt-${DEVICE}.img
-          [ -f kernel/out/arch/arm64/boot/Image.samsung ] && cp kernel/out/arch/arm64/boot/Image.samsung release_out/Image-${DEVICE}-${VARIANT}.samsung
+          case "$VARIANT" in
+            Vanilla)
+              VARIANT_DESC="Vanilla (No KSU/SuSFS)"
+              MAGISK_LINE=""
+              ;;
+            BakaSU)
+              VARIANT_DESC="BakaSU (No SuSFS)"
+              MAGISK_LINE="NO_MAGISK_CHECK=1;"
+              ;;
+            SuSFS)
+              VARIANT_DESC="BakaSU + SuSFS"
+              MAGISK_LINE="NO_MAGISK_CHECK=1;"
+              ;;
+            *)
+              VARIANT_DESC="$VARIANT"
+              MAGISK_LINE=""
+              ;;
+          esac
 
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git ak3
           rm -rf ak3/.git ak3/README.md ak3/modules ak3/patch ak3/ramdisk
 
-          cp kernel/out/arch/arm64/boot/Image ak3/Image
-          [ -f kernel/out/arch/arm64/boot/dt.img ] && cp kernel/out/arch/arm64/boot/dt.img ak3/dt
+          for d in starlte star2lte crownlte; do
+            if [ -f "staged/raw-${d}/Image" ]; then
+              mkdir -p "ak3/devices/${d}"
+              cp "staged/raw-${d}/Image" "ak3/devices/${d}/Image"
+              [ -f "staged/raw-${d}/dt.img" ] && cp "staged/raw-${d}/dt.img" "ak3/devices/${d}/dt"
+              cp "staged/raw-${d}/Image" "release_out/Image-${d}-${VARIANT}"
+              [ -f "staged/raw-${d}/dt.img" ] && cp "staged/raw-${d}/dt.img" "release_out/dt-${d}.img"
+            fi
+          done
 
-          cat << 'EOB' > ak3/banner.txt
-           
+          cat << 'EOB' > ak3/banner
             ,-.       _,---._ __  / \
            /  )    .-'       `./ /   \
           (  (   ,'            `/    /|
@@ -135,52 +195,111 @@ jobs:
             |  | (   |            | /
             )  |  \  `.___________|/
             `--'   `--'
-           
+
           unboxing the zip...
           hoping kitty didn't chew the boot image...
-           
+
           "I saw that was a way to hell,
            even from the gates of heaven..."
-           
           EOB
 
-          {
-            printf '%s\n' '### Rakuen9810Kernel AnyKernel3 Script'
-            printf '%s\n' "properties() { '"
-            printf '%s\n' "kernel.string=Rakuen9810Kernel (${VARIANT}) by cq61tech"
-            printf '%s\n' 'do.devicecheck=1'
-            printf '%s\n' 'do.modules=0'
-            printf '%s\n' 'do.systemless=0'
-            printf '%s\n' 'do.cleanup=1'
-            printf '%s\n' 'do.cleanuponabort=0'
-            printf '%s\n' "device.name1=${DEVICE}"
-            printf '%s\n' "device.name2=${DEVICE}xx"
-            printf '%s\n' "device.name3=${DEVICE}ktt"
-            printf '%s\n' "device.name4=${DEVICE}skt"
-            printf '%s\n' "device.name5=${DEVICE}lgt"
-            printf '%s\n' 'supported.versions='
-            printf '%s\n' 'supported.patchlevels='
-            printf '%s\n' "'; }"
-            printf '%s\n' ''
-            printf '%s\n' 'block=/dev/block/by-name/BOOT;'
-            printf '%s\n' 'is_slot_device=0;'
-            printf '%s\n' 'ramdisk_compression=auto;'
-            printf '%s\n' ''
-            printf '%s\n' '. tools/ak3-core.sh;'
-            printf '%s\n' ''
-            printf '%s\n' 'while IFS= read -r line; do ui_print "$line"; done < "$home/banner.txt";'
-            printf '%s\n' 'sleep 1;'
-            printf '%s\n' 'split_boot;'
-            printf '%s\n' 'flash_boot;'
-          } > ak3/anykernel.sh
+          cat << 'EOS' > ak3/anykernel.sh
+          ### Rakuen9810Kernel Unified AnyKernel3 Script
+          properties() { '
+          kernel.string=Rakuen9810Kernel (__VARIANT__) by cq61tech
+          do.devicecheck=0
+          do.modules=0
+          do.systemless=0
+          do.cleanup=1
+          do.cleanuponabort=0
+          supported.versions=
+          supported.patchlevels=
+          '; }
+
+          if [ -e /dev/block/platform/11120000.ufs/by-name/BOOT ]; then
+            BLOCK=/dev/block/platform/11120000.ufs/by-name/BOOT;
+          elif [ -e /dev/block/by-name/BOOT ]; then
+            BLOCK=/dev/block/by-name/BOOT;
+          else
+            BLOCK=auto;
+          fi;
+          IS_SLOT_DEVICE=0;
+          RAMDISK_COMPRESSION=auto;
+          PATCH_VBMETA_FLAG=auto;
+          __MAGISK_LINE__
+
+          . tools/ak3-core.sh;
+
+          sleep 2;
+          AK_DIR="${AKHOME:-${home:-.}}";
+          BL=$(getprop ro.boot.bootloader);
+          [ -z "$BL" ] && BL=$(getprop ro.bootloader);
+          [ -z "$BL" ] && BL=$(grep -o 'androidboot.bootloader=[^ ]*' /proc/cmdline 2>/dev/null | cut -d= -f2);
+
+          case "$BL" in
+            G960*) TARGET_DEV="starlte"; MODEL_NAME="starlte (Galaxy S9)" ;;
+            G965*) TARGET_DEV="star2lte"; MODEL_NAME="star2lte (Galaxy S9+)" ;;
+            N960*) TARGET_DEV="crownlte"; MODEL_NAME="crownlte (Galaxy Note 9)" ;;
+            *)
+              DEV_PROP=$(getprop ro.product.device);
+              [ -z "$DEV_PROP" ] && DEV_PROP=$(getprop ro.build.product);
+              case "$DEV_PROP" in
+                starlte*)  TARGET_DEV="starlte"; MODEL_NAME="starlte (Galaxy S9)" ;;
+                star2lte*) TARGET_DEV="star2lte"; MODEL_NAME="star2lte (Galaxy S9+)" ;;
+                crownlte*) TARGET_DEV="crownlte"; MODEL_NAME="crownlte (Galaxy Note 9)" ;;
+                *) abort " ! Unsupported device (BL: ${BL:-none}, DEV: ${DEV_PROP:-none}). Exynos 9810 only!" ;;
+              esac
+            ;;
+          esac;
+
+          [ -f "$AK_DIR/devices/$TARGET_DEV/Image" ] || abort " ! Image for $TARGET_DEV not found in this package.";
+
+          ui_print "--------------------------------------";
+          ui_print " Kernel     : Rakuen9810Kernel";
+          ui_print " Variant    : __VARIANT_DESC__";
+          ui_print " Base       : Linux 4.9.337 (Exy9810)";
+          ui_print " Target     : Android 17 (LOS 24.0)";
+          ui_print " Device     : $MODEL_NAME";
+          ui_print " Bootloader : ${BL:-fallback}";
+          ui_print " Maintainer : cq61tech";
+          ui_print "--------------------------------------";
+          sleep 1;
+
+          ui_print " > Extracting current boot image...";
+          split_boot;
+          sleep 1;
+
+          ui_print " > Selecting $TARGET_DEV kernel & DTBH...";
+          cp -f "$AK_DIR/devices/$TARGET_DEV/Image" "$AK_DIR/Image";
+          [ -f "$AK_DIR/devices/$TARGET_DEV/dt" ] && cp -f "$AK_DIR/devices/$TARGET_DEV/dt" "$AK_DIR/dt";
+          sleep 1;
+
+          ui_print " > Injecting Rakuen9810Kernel into BOOT...";
+          flash_boot;
+          sleep 1;
+
+          ui_print " > Done! Kitty left the boot image intact.";
+          EOS
+
+          sed -i \
+            -e "s|__VARIANT__|${VARIANT}|g" \
+            -e "s|__VARIANT_DESC__|${VARIANT_DESC}|g" \
+            -e "s|__MAGISK_LINE__|${MAGISK_LINE}|g" \
+            ak3/anykernel.sh
+
+          if [ "$TARGET" = "unified" ]; then
+            ZIP_NAME="Rakuen9810Kernel-${VARIANT}-Unified9810-A17-${DATE}.zip"
+          else
+            ZIP_NAME="Rakuen9810Kernel-${VARIANT}-${TARGET}-A17-${DATE}.zip"
+          fi
 
           cd ak3
-          zip -r9 "../release_out/Rakuen9810Kernel-${VARIANT}-${DEVICE}-A17-${DATE}.zip" ./*
+          zip -r9 "../release_out/${ZIP_NAME}" ./*
           cd ..
           ls -lh release_out/
 
-      - name: Upload Artifacts
+      - name: Upload Final Release Package
         uses: actions/upload-artifact@v4
         with:
-          name: Rakuen9810Kernel-${{ inputs.variant }}-${{ inputs.device }}-A17
+          name: Rakuen9810Kernel-${{ inputs.variant }}-${{ inputs.target }}-A17
           path: release_out/
