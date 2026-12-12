@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://cq61tech.github.io/rakuen-9810-kernel/sitemap.xml
