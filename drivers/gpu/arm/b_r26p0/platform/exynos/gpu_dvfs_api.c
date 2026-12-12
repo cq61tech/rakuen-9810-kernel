@@ -286,6 +286,12 @@ int gpu_dvfs_clock_lock(gpu_dvfs_lock_command lock_command, gpu_dvfs_lock_type l
 		return -1;
 	}
 
+	if (lock_command == GPU_DVFS_MAX_LOCK && lock_type == SYSFS_LOCK && clock == 572000) {
+		lock_command = GPU_DVFS_MAX_UNLOCK;
+		clock = 0;
+		platform->user_max_lock_input = 0;
+	}
+
 	switch (lock_command) {
 	case GPU_DVFS_MAX_LOCK:
 		spin_lock_irqsave(&platform->gpu_dvfs_spinlock, flags);
