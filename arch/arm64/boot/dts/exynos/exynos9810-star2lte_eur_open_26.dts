@@ -10386,7 +10386,7 @@
 			device_type = "freqvar-tune";
 			shared-cpus = "0-3";
 			boost_table = < 0 >;
-			up_rate_limit_table = < 5000 >;
+			up_rate_limit_table = < 1000 >;
 			down_rate_limit_table = < 5000 >;
 			st_table = < 5 >;
 		};
@@ -10395,7 +10395,7 @@
 			device_type = "freqvar-tune";
 			shared-cpus = "4-7";
 			boost_table = < 0 >;
-			up_rate_limit_table = < 5000 >;
+			up_rate_limit_table = < 1000 >;
 			down_rate_limit_table = < 5000 >;
 			st_table = < 5 >;
 		};
