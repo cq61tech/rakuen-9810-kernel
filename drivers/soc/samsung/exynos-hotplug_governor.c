@@ -1092,7 +1092,7 @@ static int __init exynos_hpgov_parse_dt(void)
 		goto exit;
 	if (of_property_read_u32(np, "single_freq", &freq))
 		goto exit;
-	exynos_hpgov.maxfreq_table[SINGLE] = min(freq, max_freq);
+	exynos_hpgov.maxfreq_table[SINGLE] = freq;
 
 	if (of_property_read_u32(np, "dual_freq", &freq))
 		goto exit;
