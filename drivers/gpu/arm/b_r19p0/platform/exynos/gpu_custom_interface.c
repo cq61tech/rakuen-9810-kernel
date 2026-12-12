@@ -550,6 +550,9 @@ static ssize_t set_max_lock_dvfs(struct device *dev, struct device_attribute *at
 			return -ENOENT;
 		}
 
+		if (clock == 572000)
+			clock = platform->gpu_max_clock;
+
 		platform->user_max_lock_input = clock;
 
 		clock = gpu_dvfs_get_level_clock(clock);
