@@ -5054,9 +5054,10 @@
 		g3d_genpd_name = "pd-embedded_g3d";
 		#cooling-cells = <2>;
 		governor = "interactive";
-		interactive_info = <338000 94 0>;
-		gpu_dvfs_table_size = <6 7>;
-		gpu_dvfs_table = <  572000    78  100   5  1794000        0      0
+		interactive_info = <338000 78 0>;
+		gpu_dvfs_table_size = <7 7>;
+		gpu_dvfs_table = <  598000    78  100   5  1794000        0      0
+                                    572000    78   99   5  1794000        0      0
 		                    546000    78   99   1  1794000        0      0
 		                    455000    78   85   1  1539000        0      0
 		                    338000    78   85   1  1352000        0      0
@@ -5066,8 +5067,8 @@
 		gpu_pmqos_cpu_cluster_num = <2>;
 		gpu_pmu_status_reg_offset = <16452>;
 		gpu_pmu_status_local_pwr_mask = <15>;
-		gpu_max_clock = <572000>;
-		gpu_max_clock_limit = <572000>;
+		gpu_max_clock = <598000>;
+		gpu_max_clock_limit = <598000>;
 		gpu_min_clock = <260000>;
 		gpu_dvfs_start_clock = <260000>;
 		gpu_dvfs_bl_config_clock = <260000>;
@@ -5086,7 +5087,7 @@
 		gpu_inter_frame_pm = <1>;
 		gpu_perf_gathering = <0>;
 		gpu_runtime_pm_delay_time = <50>;
-		gpu_dvfs_polling_time = <30>;
+		gpu_dvfs_polling_time = <20>;
 		gpu_pmqos_int_disable = <1>;
 		gpu_pmqos_mif_max_clock = <1794000>;
 		gpu_pmqos_mif_max_clock_base = <572000>;
@@ -5116,6 +5117,7 @@
 		opp-455000000 { opp-hz = /bits/ 64 <455000000>; };
 		opp-546000000 { opp-hz = /bits/ 64 <546000000>; };
 		opp-572000000 { opp-hz = /bits/ 64 <572000000>; };
+		opp-598000000 { opp-hz = /bits/ 64 <598000000>; };
 	};
 
 	ITMON@0 {
@@ -10418,10 +10420,10 @@
 		ldsum_enabled = <0>;
 		skip_lit_enabled = <0>;
 		cl_busy_ratio = <65>;
-		single_freq = <2314000>;
-		dual_freq = <2314000>;
-		triple_freq = <1794000>;
-		quad_freq = <1794000>;
+		single_freq = <2886000>;
+		dual_freq = <2496000>;
+		triple_freq = <2002000>;
+		quad_freq = <1924000>;
 		cal-id = <184811523>;
 	};
 
@@ -10512,8 +10514,8 @@
 			cal-id = <184811523>;
 			dm-type = <1>;
 			min-freq = <650000>;
-			max-freq = <2314000>;
-			policy-max = <1794000>;
+			max-freq = <2886000>;
+			policy-max = <2886000>;
 			pm_qos-min-class = <5>;
 			pm_qos-max-class = <6>;
 			pm_qos-booting = <1794000>;
