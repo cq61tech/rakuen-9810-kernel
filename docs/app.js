@@ -2,7 +2,7 @@
   const KERNEL_REPO = "cq61tech/rakuen-9810-kernel";
   const RKM_REPO = "cq61tech/Rakuen-Kernel-Manager";
   const KERNEL_FALLBACK = "https://github.com/" + KERNEL_REPO + "/releases/latest";
-  const RKM_FALLBACK = "https://github.com/" + RKM_REPO + "/releases";
+  const RKM_FALLBACK = "https://github.com/" + RKM_REPO + "/releases/latest";
 
   // 1) Slow blur-to-sharp reveal observer
   const reveals = document.querySelectorAll(".reveal");
@@ -115,6 +115,14 @@
 
   function formatInline(str) {
     return escapeHtml(str)
+      .replace(
+        /\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<)]+)/g,
+        (_, label, mdUrl, bareUrl) => {
+          const url = mdUrl || bareUrl;
+          const text = label || bareUrl;
+          return '<a class="text-link" href="' + url + '" target="_blank" rel="noopener">' + text + "</a>";
+        }
+      )
       .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
       .replace(/`([^`]+)`/g, "<code>$1</code>");
   }
