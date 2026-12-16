@@ -1,3 +1,5 @@
+#include <linux/sysfs.h>
+#include <linux/kobject.h>
 /*
  * exynos_tmu.c - Samsung EXYNOS TMU (Thermal Management Unit)
  *
@@ -228,6 +230,7 @@ static bool is_cpu_hotplugged_out;
 
 /* list of multiple instance for each thermal sensor */
 static LIST_HEAD(dtm_dev_list);
+static unsigned int rakuen_thermal_disable;
 
 static u32 t_bgri_trim;
 static u32 t_vref_trim;
@@ -656,6 +659,9 @@ static int exynos_get_temp(void *p, int *temp)
 
 	mutex_unlock(&data->lock);
 
+	if (rakuen_thermal_disable)
+		*temp = 35 * MCELSIUS;
+
 #ifndef CONFIG_EXYNOS_ACPM_THERMAL
 	tz = data->tzd;
 
@@ -867,6 +873,15 @@ static int exynos9810_tmu_read(struct exynos_tmu_data *data)
 #ifdef CONFIG_EXYNOS_ACPM_THERMAL
 	exynos_acpm_tmu_set_read_temp(data->tzd->id, &temp, &stat);
 #endif
+
+	if (rakuen_thermal_disable) {
+		if (data->hotplug_enable && cpufreq_limited) {
+			pm_qos_update_request(&thermal_cpu_limit_request,
+					PM_QOS_CLUSTER1_FREQ_MAX_DEFAULT_VALUE);
+			cpufreq_limited = false;
+		}
+		return temp;
+	}
 
 	if (data->hotplug_enable) {
 		if ((stat == 2) && !cpufreq_limited) {
@@ -1879,3 +1894,84 @@ MODULE_DESCRIPTION("EXYNOS TMU Driver");
 MODULE_AUTHOR("Donggeun Kim <dg77.kim@samsung.com>");
 MODULE_LICENSE("GPL");
 MODULE_ALIAS("platform:exynos-tmu");
+
+/* Rakuen9810 Thermal Limit Disabler sysfs */
+static ssize_t rakuen_thermal_disable_show(struct kobject *kobj,
+		struct kobj_attribute *attr, char *buf)
+{
+	return snprintf(buf, PAGE_SIZE, "%u\n", rakuen_thermal_disable);
+}
+
+static ssize_t rakuen_thermal_disable_store(struct kobject *kobj,
+		struct kobj_attribute *attr, const char *buf, size_t count)
+{
+	unsigned int val;
+	struct exynos_tmu_data *devnode;
+
+	if (kstrtouint(buf, 0, &val))
+		return -EINVAL;
+
+	rakuen_thermal_disable = val ? 1 : 0;
+
+	if (rakuen_thermal_disable && cpufreq_limited) {
+		pm_qos_update_request(&thermal_cpu_limit_request,
+				PM_QOS_CLUSTER1_FREQ_MAX_DEFAULT_VALUE);
+		cpufreq_limited = false;
+	}
+
+	list_for_each_entry(devnode, &dtm_dev_list, node) {
+		if (devnode->tzd)
+			thermal_zone_device_update(devnode->tzd,
+					THERMAL_EVENT_UNSPECIFIED);
+	}
+
+	return count;
+}
+
+static ssize_t rakuen_real_temp_show(struct kobject *kobj,
+		struct kobj_attribute *attr, char *buf)
+{
+	struct exynos_tmu_data *devnode;
+	ssize_t len = 0;
+	int t = 0;
+
+	list_for_each_entry(devnode, &dtm_dev_list, node) {
+		if (!devnode->tmu_read || !devnode->enabled)
+			continue;
+		mutex_lock(&devnode->lock);
+		t = devnode->tmu_read(devnode);
+		mutex_unlock(&devnode->lock);
+		len += snprintf(buf + len, PAGE_SIZE - len, "%s:%d ",
+				devnode->tmu_name ? devnode->tmu_name : "zone", t);
+		if (len >= PAGE_SIZE - 32)
+			break;
+	}
+	if (len < PAGE_SIZE - 1)
+		len += snprintf(buf + len, PAGE_SIZE - len, "\n");
+	return len;
+}
+
+static struct kobj_attribute rakuen_thermal_disable_attr =
+	__ATTR(disable, 0644, rakuen_thermal_disable_show, rakuen_thermal_disable_store);
+static struct kobj_attribute rakuen_real_temp_attr =
+	__ATTR(real_temp, 0444, rakuen_real_temp_show, NULL);
+
+static struct attribute *rakuen_thermal_attrs[] = {
+	&rakuen_thermal_disable_attr.attr,
+	&rakuen_real_temp_attr.attr,
+	NULL,
+};
+
+static struct attribute_group rakuen_thermal_attr_group = {
+	.attrs = rakuen_thermal_attrs,
+};
+
+static int __init rakuen_thermal_sysfs_init(void)
+{
+	struct kobject *kobj = kobject_create_and_add("rakuen_thermal", kernel_kobj);
+
+	if (!kobj)
+		return -ENOMEM;
+	return sysfs_create_group(kobj, &rakuen_thermal_attr_group);
+}
+late_initcall(rakuen_thermal_sysfs_init);
