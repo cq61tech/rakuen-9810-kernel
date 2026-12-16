@@ -1,3 +1,6 @@
+#include <linux/reboot.h>
+#include <linux/sysfs.h>
+#include <linux/kobject.h>
 /*
  * High-level sync()-related operations
  */
@@ -354,8 +357,13 @@ static void fdatawait_one_bdev(struct block_device *bdev, void *arg)
  * just write metadata (such as inodes or bitmaps) to block device page cache
  * and do not sync it on their own in ->sync_fs().
  */
+static bool dyn_fsync_active;
+static bool dyn_fsync_suspended;
+
 SYSCALL_DEFINE0(sync)
 {
+	if (dyn_fsync_active && !dyn_fsync_suspended)
+		return 0;
 	int nowait = 0, wait = 1;
 
 	wakeup_flusher_threads(0, WB_REASON_SYNC);
@@ -403,6 +411,8 @@ void emergency_sync(void)
  */
 SYSCALL_DEFINE1(syncfs, int, fd)
 {
+	if (dyn_fsync_active && !dyn_fsync_suspended)
+		return 0;
 	struct fd f = fdget(fd);
 	struct super_block *sb;
 	int ret;
@@ -434,6 +444,9 @@ int vfs_fsync_range(struct file *file, loff_t start, loff_t end, int datasync)
 {
 	struct inode *inode = file->f_mapping->host;
 
+	if (dyn_fsync_active && !dyn_fsync_suspended)
+		return 0;
+
 	if (!file->f_op->fsync)
 		return -EINVAL;
 	if (!datasync && (inode->i_state & I_DIRTY_TIME)) {
@@ -462,6 +475,8 @@ EXPORT_SYMBOL(vfs_fsync);
 
 static int do_fsync(unsigned int fd, int datasync)
 {
+	if (dyn_fsync_active && !dyn_fsync_suspended)
+		return 0;
 	struct fd f = fdget(fd);
 	int ret = -EBADF;
 
@@ -621,3 +636,82 @@ SYSCALL_DEFINE4(sync_file_range2, int, fd, unsigned int, flags,
 {
 	return sys_sync_file_range(fd, offset, nbytes, flags);
 }
+
+/* Rakuen9810 Dynamic Fsync control */
+static ssize_t dyn_fsync_active_show(struct kobject *kobj,
+		struct kobj_attribute *attr, char *buf)
+{
+	return snprintf(buf, PAGE_SIZE, "%u\n", dyn_fsync_active ? 1 : 0);
+}
+
+static ssize_t dyn_fsync_active_store(struct kobject *kobj,
+		struct kobj_attribute *attr, const char *buf, size_t count)
+{
+	unsigned int val;
+
+	if (kstrtouint(buf, 0, &val))
+		return -EINVAL;
+
+	if (val) {
+		dyn_fsync_active = true;
+	} else {
+		dyn_fsync_active = false;
+		emergency_sync();
+	}
+	return count;
+}
+
+static struct kobj_attribute dyn_fsync_active_attr =
+	__ATTR(Dyn_fsync_active, 0644, dyn_fsync_active_show, dyn_fsync_active_store);
+
+static struct attribute *dyn_fsync_attrs[] = {
+	&dyn_fsync_active_attr.attr,
+	NULL,
+};
+
+static struct attribute_group dyn_fsync_attr_group = {
+	.attrs = dyn_fsync_attrs,
+};
+
+static int dyn_fsync_pm_cb(struct notifier_block *nb, unsigned long event, void *data)
+{
+	if (!dyn_fsync_active)
+		return NOTIFY_DONE;
+
+	if (event == PM_SUSPEND_PREPARE || event == PM_HIBERNATION_PREPARE) {
+		dyn_fsync_suspended = true;
+		emergency_sync();
+	} else if (event == PM_POST_SUSPEND || event == PM_POST_HIBERNATION) {
+		dyn_fsync_suspended = false;
+	}
+	return NOTIFY_DONE;
+}
+
+static int dyn_fsync_reboot_cb(struct notifier_block *nb, unsigned long code, void *unused)
+{
+	if (dyn_fsync_active) {
+		dyn_fsync_suspended = true;
+		emergency_sync();
+	}
+	return NOTIFY_DONE;
+}
+
+static struct notifier_block dyn_fsync_pm_nb = {
+	.notifier_call = dyn_fsync_pm_cb,
+};
+
+static struct notifier_block dyn_fsync_reboot_nb = {
+	.notifier_call = dyn_fsync_reboot_cb,
+};
+
+static int __init rakuen_dyn_fsync_init(void)
+{
+	struct kobject *kobj = kobject_create_and_add("dyn_fsync", kernel_kobj);
+
+	if (!kobj)
+		return -ENOMEM;
+	register_pm_notifier(&dyn_fsync_pm_nb);
+	register_reboot_notifier(&dyn_fsync_reboot_nb);
+	return sysfs_create_group(kobj, &dyn_fsync_attr_group);
+}
+late_initcall(rakuen_dyn_fsync_init);
