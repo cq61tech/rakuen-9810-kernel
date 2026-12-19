@@ -24,6 +24,7 @@
 #include <linux/platform_device.h>
 #include <linux/input.h>
 #include <linux/gpio_keys.h>
+#include <linux/sec_haptic.h>
 #include <linux/workqueue.h>
 #include <linux/gpio.h>
 #include <linux/gpio/consumer.h>
@@ -600,7 +601,21 @@ static void gpio_keys_gpio_report_event(struct gpio_button_data *bdata)
 	pr_info("%s %s: %d (%d/%d)\n", SECLOG, __func__, button->code, state,
 									irqd_is_wakeup_set(&desc->irq_data));
 
-	if (type == EV_ABS) {
+	if (type == EV_KEY && button->code == KEY_WINK && rakuen_bixby_mode != 0) {
+		bdata->key_state = state;
+		if (rakuen_bixby_mode == 1) {
+			unsigned int mapped = rakuen_bixby_keycode ? rakuen_bixby_keycode : KEY_CAMERA;
+			input_event(input, EV_KEY, mapped, state);
+			if (state && rakuen_bixby_haptic)
+				rakuen_haptic_bixby(1);
+		} else if (rakuen_bixby_mode == 2) {
+			if (state && rakuen_bixby_screen_off)
+				pm_wakeup_event(input->dev.parent, 500);
+			input_event(input, EV_MSC, MSC_RAW, state ? 0x524B0201 : 0x524B0200);
+			if (rakuen_bixby_haptic)
+				rakuen_haptic_bixby(state);
+		}
+	} else if (type == EV_ABS) {
 		if (state)
 			input_event(input, type, button->code, button->value);
 	} else {
@@ -791,6 +806,19 @@ static int gpio_keys_setup_key(struct platform_device *pdev,
 	}
 
 	input_set_capability(input, button->type ?: EV_KEY, button->code);
+	if (button->code == KEY_WINK) {
+		static const unsigned int rakuen_bixby_codes[] = {
+			KEY_BACK, KEY_HOMEPAGE, KEY_HOME, KEY_MENU,
+			KEY_POWER, KEY_VOLUMEUP, KEY_VOLUMEDOWN, KEY_MUTE,
+			KEY_PLAYPAUSE, KEY_NEXTSONG, KEY_PREVIOUSSONG,
+			KEY_CAMERA, KEY_SYSRQ, KEY_SEARCH, KEY_SLEEP, KEY_WAKEUP
+		};
+		int r_i;
+
+		input_set_capability(input, EV_MSC, MSC_RAW);
+		for (r_i = 0; r_i < ARRAY_SIZE(rakuen_bixby_codes); r_i++)
+			input_set_capability(input, EV_KEY, rakuen_bixby_codes[r_i]);
+	}
 
 	/*
 	 * Install custom action to cancel release timer and
