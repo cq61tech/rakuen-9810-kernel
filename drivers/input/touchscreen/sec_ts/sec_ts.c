@@ -13,6 +13,7 @@
 struct sec_ts_data *tsp_info;
 
 #include "sec_ts.h"
+#include <linux/sec_haptic.h>
 
 struct sec_ts_data *ts_dup;
 
@@ -1426,7 +1427,35 @@ static void sec_ts_read_event(struct sec_ts_data *ts)
 				}
 				break;
 			case SEC_TS_GESTURE_CODE_FORCE:
-				if (ts->power_status == SEC_TS_STATE_POWER_ON) {
+				if (rakuen_home_mode != 0) {
+					bool is_press = (p_gesture_status->gesture_id == SEC_TS_EVENT_PRESSURE_TOUCHED);
+					bool screen_on = (ts->power_status == SEC_TS_STATE_POWER_ON);
+
+					if (!screen_on && !rakuen_home_aod_wake) {
+						/* ignored while screen is off */
+					} else if (is_press) {
+						ts->all_force_count++;
+						ts->scrub_id = SPONGE_EVENT_TYPE_AOD_HOMEKEY_PRESS;
+						if (rakuen_home_mode == 1 || (!screen_on && rakuen_home_mode == 2)) {
+							input_report_key(ts->input_dev, KEY_HOMEPAGE, 1);
+							input_sync(ts->input_dev);
+						} else if (rakuen_home_mode == 3) {
+							input_event(ts->input_dev, EV_MSC, MSC_RAW, 0x524B0101);
+							input_sync(ts->input_dev);
+						}
+						rakuen_haptic_homekey_press();
+					} else {
+						ts->scrub_id = SPONGE_EVENT_TYPE_PRESSURE_RELEASED;
+						if (rakuen_home_mode == 1 || (!screen_on && rakuen_home_mode == 2)) {
+							input_report_key(ts->input_dev, KEY_HOMEPAGE, 0);
+							input_sync(ts->input_dev);
+						} else if (rakuen_home_mode == 3) {
+							input_event(ts->input_dev, EV_MSC, MSC_RAW, 0x524B0100);
+							input_sync(ts->input_dev);
+						}
+						rakuen_haptic_homekey_release();
+					}
+				} else if (ts->power_status == SEC_TS_STATE_POWER_ON) {
 					if (p_gesture_status->gesture_id == SEC_TS_EVENT_PRESSURE_TOUCHED) {
 						ts->all_force_count++;
 						ts->scrub_id = SPONGE_EVENT_TYPE_PRESSURE_TOUCHED;
@@ -2136,6 +2165,8 @@ static void sec_ts_set_input_prop(struct sec_ts_data *ts, struct input_dev *dev,
 	}
 	set_bit(propbit, dev->propbit);
 	set_bit(KEY_HOMEPAGE, dev->keybit);
+	set_bit(EV_MSC, dev->evbit);
+	set_bit(MSC_RAW, dev->mscbit);
 
 	input_set_abs_params(dev, ABS_MT_POSITION_X, 0, ts->plat_data->max_x, 0, 0);
 	input_set_abs_params(dev, ABS_MT_POSITION_Y, 0, ts->plat_data->max_y, 0, 0);
