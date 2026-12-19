@@ -17,12 +17,54 @@
 #include <linux/slab.h>
 #include <linux/regulator/consumer.h>
 #include <linux/sec_sysfs.h>
+#include <linux/kobject.h>
+#include <linux/sysfs.h>
 #include <linux/sec_haptic.h>
 #if defined(CONFIG_SSP_MOTOR_CALLBACK)
 #include <linux/ssp_motorcallback.h>
 #endif
 
 static struct sec_haptic_drvdata *pddata;
+
+/* Rakuen9810 Force Home Haptic & Bixby Key Control */
+unsigned int rakuen_home_mode = 0; /* 0:stock, 1:oneui_home+haptic, 2:haptic_only, 3:rkm_remap */
+unsigned int rakuen_home_aod_wake = 1;
+unsigned int rakuen_bixby_mode = 0; /* 0:stock, 1:direct_keycode, 2:rkm_intercept */
+unsigned int rakuen_bixby_keycode = 212; /* KEY_CAMERA */
+unsigned int rakuen_bixby_haptic = 1;
+unsigned int rakuen_bixby_screen_off = 1;
+
+static unsigned int rakuen_home_haptic_press_en = 1;
+static unsigned int rakuen_home_haptic_release_en = 1;
+static unsigned int rakuen_home_press_intensity = 9000;
+static unsigned int rakuen_home_release_intensity = 7500;
+static unsigned int rakuen_home_press_duration = 14;
+static unsigned int rakuen_home_release_duration = 10;
+static unsigned int rakuen_home_press_freq = 1850;
+static unsigned int rakuen_home_release_freq = 2200;
+static unsigned int rakuen_home_overdrive = 1;
+static unsigned int rakuen_bixby_haptic_intensity = 6500;
+static unsigned int rakuen_bixby_haptic_duration = 10;
+
+static bool rakuen_vib_saved;
+static int rakuen_saved_ratio;
+static u32 rakuen_saved_period;
+static u32 rakuen_saved_max_duty;
+static int rakuen_saved_freq_num;
+static u32 rakuen_saved_intensity;
+
+static void rakuen_haptic_restore_locked(struct sec_haptic_drvdata *ddata)
+{
+	if (!rakuen_vib_saved)
+		return;
+	ddata->ratio = rakuen_saved_ratio;
+	ddata->period = rakuen_saved_period;
+	ddata->max_duty = rakuen_saved_max_duty;
+	ddata->freq_num = rakuen_saved_freq_num;
+	ddata->intensity = rakuen_saved_intensity;
+	rakuen_vib_saved = false;
+}
+
 
 static int sec_haptic_set_frequency(struct sec_haptic_drvdata *ddata,
 	int num)
@@ -140,6 +182,7 @@ static void timed_output_enable(struct sec_haptic_drvdata *ddata, unsigned int v
 
 	if (value) {
 		mutex_lock(&ddata->mutex);
+		rakuen_haptic_restore_locked(ddata);
 		if (ddata->f_packet_en) {
 			ddata->packet_running = false;
 			ddata->timeout = ddata->test_pac[0].time;
@@ -167,6 +210,7 @@ static void timed_output_enable(struct sec_haptic_drvdata *ddata, unsigned int v
 			HRTIMER_MODE_REL);
 	} else {
 		mutex_lock(&ddata->mutex);
+		rakuen_haptic_restore_locked(ddata);
 		ddata->f_packet_en = false;
 		ddata->packet_cnt = 0;
 		ddata->packet_size = 0;
@@ -214,6 +258,7 @@ static void sec_haptic_work(struct kthread_work *work)
 
 	sec_haptic_enable(ddata, false);
 	sec_haptic_set_intensity(ddata, 0);
+	rakuen_haptic_restore_locked(ddata);
 
 	pr_info("timer off\n");
 
@@ -656,6 +701,206 @@ extern int haptic_homekey_release(void)
 
 	return 0;
 }
+
+
+static void rakuen_haptic_play_pulse(int intensity, int duration_ms, int freq, int overdrive)
+{
+	struct sec_haptic_drvdata *ddata = pddata;
+
+	if (!ddata || intensity <= 0 || duration_ms <= 0)
+		return;
+
+	if (intensity > MAX_INTENSITY)
+		intensity = MAX_INTENSITY;
+	if (duration_ms > 100)
+		duration_ms = 100;
+
+	hrtimer_cancel(&ddata->timer);
+	kthread_flush_worker(&ddata->kworker);
+
+	sec_haptic_boost(ddata, BOOST_ON);
+	mutex_lock(&ddata->mutex);
+
+	if (!rakuen_vib_saved) {
+		rakuen_saved_ratio = ddata->ratio;
+		rakuen_saved_period = ddata->period;
+		rakuen_saved_max_duty = ddata->max_duty;
+		rakuen_saved_freq_num = ddata->freq_num;
+		rakuen_saved_intensity = ddata->intensity;
+		rakuen_vib_saved = true;
+	}
+
+	ddata->f_packet_en = false;
+	ddata->packet_cnt = 0;
+	ddata->packet_size = 0;
+
+	if (overdrive && ddata->overdrive_ratio > 0)
+		ddata->ratio = ddata->overdrive_ratio;
+	else if (ddata->normal_ratio > 0)
+		ddata->ratio = ddata->normal_ratio;
+
+	if (freq >= HAPTIC_ENGINE_FREQ_MIN && freq <= HAPTIC_ENGINE_FREQ_MAX) {
+		sec_haptic_set_frequency(ddata, freq);
+	} else if (ddata->multi_frequency > 0) {
+		sec_haptic_set_frequency(ddata, 0);
+	}
+
+	ddata->timeout = duration_ms;
+	sec_haptic_set_intensity(ddata, intensity);
+	sec_haptic_enable(ddata, true);
+	mutex_unlock(&ddata->mutex);
+
+	hrtimer_start(&ddata->timer,
+			ns_to_ktime((u64)duration_ms * NSEC_PER_MSEC),
+			HRTIMER_MODE_REL);
+}
+
+void rakuen_haptic_homekey_press(void)
+{
+	if (!rakuen_home_haptic_press_en)
+		return;
+	rakuen_haptic_play_pulse(rakuen_home_press_intensity,
+			rakuen_home_press_duration,
+			rakuen_home_press_freq,
+			rakuen_home_overdrive);
+}
+
+void rakuen_haptic_homekey_release(void)
+{
+	if (!rakuen_home_haptic_release_en)
+		return;
+	rakuen_haptic_play_pulse(rakuen_home_release_intensity,
+			rakuen_home_release_duration,
+			rakuen_home_release_freq,
+			rakuen_home_overdrive);
+}
+
+void rakuen_haptic_bixby(int pressed)
+{
+	if (!rakuen_bixby_haptic || !pressed)
+		return;
+	rakuen_haptic_play_pulse(rakuen_bixby_haptic_intensity,
+			rakuen_bixby_haptic_duration,
+			rakuen_home_press_freq,
+			rakuen_home_overdrive);
+}
+
+#define RAKUEN_UINT_ATTR(_name, _var, _min, _max) static ssize_t _name##_show(struct kobject *kobj, 		struct kobj_attribute *attr, char *buf) { 	return snprintf(buf, PAGE_SIZE, "%u\n", _var); } static ssize_t _name##_store(struct kobject *kobj, 		struct kobj_attribute *attr, const char *buf, size_t count) { 	unsigned int val; 	if (kstrtouint(buf, 0, &val)) 		return -EINVAL; 	if (val < (_min) || val > (_max)) 		return -EINVAL; 	_var = val; 	return count; } static struct kobj_attribute rakuen_attr_##_name = 	__ATTR(_name, 0644, _name##_show, _name##_store)
+
+RAKUEN_UINT_ATTR(home_mode, rakuen_home_mode, 0, 3);
+RAKUEN_UINT_ATTR(home_aod_wake, rakuen_home_aod_wake, 0, 1);
+RAKUEN_UINT_ATTR(home_haptic_press_en, rakuen_home_haptic_press_en, 0, 1);
+RAKUEN_UINT_ATTR(home_haptic_release_en, rakuen_home_haptic_release_en, 0, 1);
+RAKUEN_UINT_ATTR(home_press_intensity, rakuen_home_press_intensity, 0, MAX_INTENSITY);
+RAKUEN_UINT_ATTR(home_release_intensity, rakuen_home_release_intensity, 0, MAX_INTENSITY);
+RAKUEN_UINT_ATTR(home_press_duration, rakuen_home_press_duration, 1, 80);
+RAKUEN_UINT_ATTR(home_release_duration, rakuen_home_release_duration, 1, 80);
+RAKUEN_UINT_ATTR(home_overdrive, rakuen_home_overdrive, 0, 1);
+RAKUEN_UINT_ATTR(bixby_mode, rakuen_bixby_mode, 0, 2);
+RAKUEN_UINT_ATTR(bixby_keycode, rakuen_bixby_keycode, 1, 767);
+RAKUEN_UINT_ATTR(bixby_haptic, rakuen_bixby_haptic, 0, 1);
+RAKUEN_UINT_ATTR(bixby_screen_off, rakuen_bixby_screen_off, 0, 1);
+RAKUEN_UINT_ATTR(bixby_haptic_intensity, rakuen_bixby_haptic_intensity, 0, MAX_INTENSITY);
+RAKUEN_UINT_ATTR(bixby_haptic_duration, rakuen_bixby_haptic_duration, 1, 60);
+
+static ssize_t home_press_freq_show(struct kobject *kobj,
+		struct kobj_attribute *attr, char *buf)
+{
+	return snprintf(buf, PAGE_SIZE, "%u\n", rakuen_home_press_freq);
+}
+
+static ssize_t home_press_freq_store(struct kobject *kobj,
+		struct kobj_attribute *attr, const char *buf, size_t count)
+{
+	unsigned int val;
+
+	if (kstrtouint(buf, 0, &val))
+		return -EINVAL;
+	if (val != 0 && (val < HAPTIC_ENGINE_FREQ_MIN || val > HAPTIC_ENGINE_FREQ_MAX))
+		return -EINVAL;
+	rakuen_home_press_freq = val;
+	return count;
+}
+static struct kobj_attribute rakuen_attr_home_press_freq =
+	__ATTR(home_press_freq, 0644, home_press_freq_show, home_press_freq_store);
+
+static ssize_t home_release_freq_show(struct kobject *kobj,
+		struct kobj_attribute *attr, char *buf)
+{
+	return snprintf(buf, PAGE_SIZE, "%u\n", rakuen_home_release_freq);
+}
+
+static ssize_t home_release_freq_store(struct kobject *kobj,
+		struct kobj_attribute *attr, const char *buf, size_t count)
+{
+	unsigned int val;
+
+	if (kstrtouint(buf, 0, &val))
+		return -EINVAL;
+	if (val != 0 && (val < HAPTIC_ENGINE_FREQ_MIN || val > HAPTIC_ENGINE_FREQ_MAX))
+		return -EINVAL;
+	rakuen_home_release_freq = val;
+	return count;
+}
+static struct kobj_attribute rakuen_attr_home_release_freq =
+	__ATTR(home_release_freq, 0644, home_release_freq_show, home_release_freq_store);
+
+static ssize_t home_test_store(struct kobject *kobj,
+		struct kobj_attribute *attr, const char *buf, size_t count)
+{
+	unsigned int val;
+
+	if (kstrtouint(buf, 0, &val))
+		return -EINVAL;
+	if (val == 1) {
+		rakuen_haptic_homekey_press();
+	} else if (val == 2) {
+		rakuen_haptic_homekey_release();
+	} else if (val == 3) {
+		rakuen_haptic_homekey_press();
+		msleep(rakuen_home_press_duration + 75);
+		rakuen_haptic_homekey_release();
+	}
+	return count;
+}
+static struct kobj_attribute rakuen_attr_home_test =
+	__ATTR(home_test, 0200, NULL, home_test_store);
+
+static struct attribute *rakuen_keys_attrs[] = {
+	&rakuen_attr_home_mode.attr,
+	&rakuen_attr_home_aod_wake.attr,
+	&rakuen_attr_home_haptic_press_en.attr,
+	&rakuen_attr_home_haptic_release_en.attr,
+	&rakuen_attr_home_press_intensity.attr,
+	&rakuen_attr_home_release_intensity.attr,
+	&rakuen_attr_home_press_duration.attr,
+	&rakuen_attr_home_release_duration.attr,
+	&rakuen_attr_home_press_freq.attr,
+	&rakuen_attr_home_release_freq.attr,
+	&rakuen_attr_home_overdrive.attr,
+	&rakuen_attr_home_test.attr,
+	&rakuen_attr_bixby_mode.attr,
+	&rakuen_attr_bixby_keycode.attr,
+	&rakuen_attr_bixby_haptic.attr,
+	&rakuen_attr_bixby_screen_off.attr,
+	&rakuen_attr_bixby_haptic_intensity.attr,
+	&rakuen_attr_bixby_haptic_duration.attr,
+	NULL,
+};
+
+static struct attribute_group rakuen_keys_attr_group = {
+	.attrs = rakuen_keys_attrs,
+};
+
+static int __init rakuen_keys_sysfs_init(void)
+{
+	struct kobject *kobj = kobject_create_and_add("rakuen_keys", kernel_kobj);
+
+	if (!kobj)
+		return -ENOMEM;
+	return sysfs_create_group(kobj, &rakuen_keys_attr_group);
+}
+late_initcall(rakuen_keys_sysfs_init);
 
 MODULE_LICENSE("GPL");
 MODULE_DESCRIPTION("sec haptic driver");
