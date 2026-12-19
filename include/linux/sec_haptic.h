@@ -90,4 +90,16 @@ struct sec_haptic_drvdata {
 extern int sec_haptic_register(struct sec_haptic_drvdata *ddata);
 extern int sec_haptic_unregister(struct sec_haptic_drvdata *ddata);
 
+/* Rakuen9810 Force Home Haptic & Bixby Key Control */
+extern unsigned int rakuen_home_mode;
+extern unsigned int rakuen_home_aod_wake;
+extern unsigned int rakuen_bixby_mode;
+extern unsigned int rakuen_bixby_keycode;
+extern unsigned int rakuen_bixby_haptic;
+extern unsigned int rakuen_bixby_screen_off;
+extern void rakuen_haptic_homekey_press(void);
+extern void rakuen_haptic_homekey_release(void);
+extern void rakuen_haptic_bixby(int pressed);
+
+
 #endif /* SEC_HAPTIC_H */
