@@ -355,6 +355,42 @@ jobs:
           ui_print " > Injecting Rakuen9810Kernel into BOOT...";
           flash_boot;
 
+          ph=/vendor/etc/powerhint.json
+          tmp=/tmp/powerhint.json
+          um=0
+          rw=0
+          if [ ! -f "$ph" ] && mount /vendor 2>/dev/null; then
+            um=1
+          fi
+          if [ -f "$ph" ] && grep -q EXPENSIVE_RENDERING "$ph"; then
+            if mount -o rw,remount /vendor 2>/dev/null; then
+              rw=1
+            fi
+            if [ -w "$ph" ]; then
+              awk '
+                /"PowerHint":[ \t]*"EXPENSIVE_RENDERING"/{e=1;n=0}
+                e&&/"Node":/{n=0}
+                e&&/"GPUMinFreq"/{n=1}
+                e&&/"CPULittleClusterMinFreq"/{n=2}
+                e&&n==1&&/"Value":[ \t]*"455000"/{sub(/455000/,"260000");n=0}
+                e&&n==2&&/"Value":[ \t]*"1950000"/{sub(/1950000/,"0");n=0}
+                e&&/}/{e=0;n=0}
+                1' "$ph" > "$tmp" || true
+              if [ -s "$tmp" ] && ! cmp -s "$ph" "$tmp"; then
+                cat "$tmp" > "$ph"
+                sync
+                ui_print " - Patched powerhint.json"
+              fi
+              rm -f "$tmp"
+            fi
+            if [ "$rw" = 1 ] && [ "$um" = 0 ]; then
+              mount -o ro,remount /vendor 2>/dev/null || true
+            fi
+          fi
+          if [ "$um" = 1 ]; then
+            umount /vendor 2>/dev/null || true
+          fi
+
           RAKUEN_VARIANT="__VARIANT__";
           if [ "$RAKUEN_VARIANT" != "Vanilla" ]; then
             mount /data 2>/dev/null || true;
