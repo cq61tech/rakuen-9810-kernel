@@ -228,6 +228,19 @@ jobs:
             SE_TAG="-Permissive"
           fi
 
+          if [ "$VARIANT" = "BakaSU" ] || [ "$VARIANT" = "SuSFS" ]; then
+            if [ -d KernelSU ]; then
+              if [ "$(git -C KernelSU rev-parse --is-shallow-repository 2>/dev/null)" = "true" ]; then
+                git -C KernelSU fetch --unshallow --tags origin || git -C KernelSU fetch --unshallow || true
+              else
+                git -C KernelSU fetch --tags origin || true
+              fi
+              CNT="$(git -C KernelSU rev-list --count HEAD)"
+              echo "KernelSU HEAD: $(git -C KernelSU rev-parse --short=8 HEAD) | count=${CNT} | tag=$(git -C KernelSU describe --abbrev=0 --tags 2>/dev/null || echo none)"
+              test "${CNT}" -gt 1000 || { echo "KernelSU hala shallow (count=${CNT})!"; exit 1; }
+            fi
+          fi
+
           if [ "$VARIANT" = "BakaSU" ]; then
             cat <<'KSU_EOF' >> arch/arm64/configs/tmp_defconfig
           # CONFIG_KPROBES is not set
