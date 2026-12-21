@@ -111,9 +111,9 @@ jobs:
             build-essential ccache curl flex git libssl-dev libelf-dev \
             libncurses-dev python3 cpio lz4 zstd dwarves zip unzip
 
-      - name: Cache Clang Toolchain
+      - name: Restore Clang Toolchain Cache
         id: cache-tc
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: toolchain
           key: rakuen-oneui-tc-${{ inputs.compiler }}-v1
@@ -124,17 +124,34 @@ jobs:
           COMPILER: ${{ inputs.compiler }}
         run: |
           set -euo pipefail
-          mkdir -p toolchain/clang
           if [ "$COMPILER" = "clang20" ]; then
             URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r547379.tar.gz"
           else
             URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/llvm-r522817/clang-r522817.tar.gz"
           fi
-          curl -fSL "$URL" -o clang.tar.gz
-          tar -xzf clang.tar.gz -C toolchain/clang
+          OK=0
+          for i in 1 2 3 4 5; do
+            echo "Clang attempt $i/5"
+            rm -rf toolchain/clang clang.tar.gz
+            mkdir -p toolchain/clang
+            if curl -fSL --connect-timeout 30 --max-time 600 "$URL" -o clang.tar.gz && tar -xzf clang.tar.gz -C toolchain/clang; then
+              OK=1
+              break
+            fi
+            sleep 15
+          done
           rm -f clang.tar.gz
-          test -x toolchain/clang/bin/clang || { echo "clang binary missing"; exit 1; }
+          test "$OK" -eq 1 || { echo "Clang download failed"; exit 1; }
+          test -x toolchain/clang/bin/clang || { echo "clang missing"; exit 1; }
           toolchain/clang/bin/clang --version
+
+      - name: Save Clang Toolchain Cache
+        if: steps.cache-tc.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: toolchain
+          key: rakuen-oneui-tc-${{ inputs.compiler }}-v1
 
       - name: Compile Kernel & DTB
         env:
