@@ -1,0 +1,58 @@
+name: "3. Sync One UI Kernel Source"
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "One UI branch to sync"
+        type: choice
+        options:
+          - both
+          - oneui8
+          - oneui7
+        default: both
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Sync One UI Snapshot to Rakuen
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          set -euo pipefail
+
+          sync_branch() {
+            local SRC="$1"
+            local DST="$2"
+            local DIR="tmp_${DST}"
+            rm -rf "$DIR"
+            git clone --depth=1 --single-branch --branch "$SRC" \
+              https://github.com/duhansysl/exynos9810-kernel.git "$DIR"
+            (
+              cd "$DIR"
+              UP_INFO="$(git log -1 --oneline)"
+              echo "${SRC} -> ${DST}: ${UP_INFO}"
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git config http.postBuffer 524288000
+              git checkout --orphan rakuen_snap
+              git rm -rf --ignore-unmatch .github/workflows Apollo/kernelzip apollo.sh build_kernel.sh
+              git commit -q -m "sync: ${SRC} base from duhansysl/exynos9810-kernel (${UP_INFO})"
+              git push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" \
+                "HEAD:refs/heads/${DST}"
+            )
+            rm -rf "$DIR"
+          }
+
+          if [ "$TARGET" = "both" ] || [ "$TARGET" = "oneui8" ]; then
+            sync_branch "duhan-(4.9.337)" "rakuen-oneui8"
+          fi
+          if [ "$TARGET" = "both" ] || [ "$TARGET" = "oneui7" ]; then
+            sync_branch "duhan-(4.9.337)-OneUI7" "rakuen-oneui7"
+          fi
