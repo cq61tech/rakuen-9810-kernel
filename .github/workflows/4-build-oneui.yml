@@ -278,52 +278,120 @@ jobs:
           esac
 
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git ak3
-          rm -rf ak3/.git ak3/README.md ak3/LICENSE ak3/modules/* ak3/patch/* ak3/ramdisk/*
+          rm -rf ak3/.git ak3/README.md ak3/LICENSE ak3/modules ak3/patch ak3/ramdisk
           cp -f kernel/arch/arm64/boot/Image ak3/Image
-          cp -f kernel/arch/arm64/boot/dtb.img ak3/dtb
+          cp -f kernel/arch/arm64/boot/dtb.img ak3/dt
 
-          cat <<'AK_EOF' > ak3/anykernel.sh
+          case "$ONEUI" in
+            OneUI8) TARGET_ANDROID="One UI 8 (Android 16)" ;;
+            OneUI7) TARGET_ANDROID="One UI 7 (Android 15)" ;;
+            *) TARGET_ANDROID="$ONEUI" ;;
+          esac
+          case "$VARIANT" in
+            Vanilla) VARIANT_DESC="Vanilla (No KSU/SuSFS)" ;;
+            KSUNext) VARIANT_DESC="KernelSU-Next (Manual Hook)" ;;
+            BakaSU) VARIANT_DESC="BakaSU (No SuSFS)" ;;
+            SuSFS) VARIANT_DESC="BakaSU + SuSFS" ;;
+            *) VARIANT_DESC="$VARIANT" ;;
+          esac
+
+          cat << 'EOB' > ak3/banner
+            ,-.       _,---._ __  / \
+           /  )    .-'       `./ /   \
+          (  (   ,'            `/    /|
+           \  `-"             \'\   / |
+            `.              ,  \ \ /  |
+             /`.          ,'-`----Y   |
+            (            ;        |   '
+            |  ,-.    ,-'         |  /
+            |  | (   |            | /
+            )  |  \  `.___________|/
+            `--'   `--'
+
+          unboxing the zip...
+          hoping kitty didn't chew the boot image...
+
+          "I saw that was a way to hell,
+           even from the gates of heaven..."
+          EOB
+
+          cat << 'AK_EOF' > ak3/anykernel.sh
+          ### Rakuen9810Kernel One UI AnyKernel3 Script
           properties() { '
-          kernel.string=Rakuen9810Kernel __ONEUI__ (__VARIANT__) by cq61tech
+          kernel.string=Rakuen9810Kernel (__ONEUI__ / __VARIANT__) by cq61tech
           do.devicecheck=0
           do.modules=0
-          do.systemless=1
+          do.systemless=0
           do.cleanup=1
           do.cleanuponabort=0
-          device.name1=__DEVICE__
           supported.versions=
           supported.patchlevels=
           '; }
 
-          block=auto;
-          is_slot_device=0;
-          ramdisk_compression=auto;
-          patch_vbmeta_flag=auto;
+          if [ -e /dev/block/platform/11120000.ufs/by-name/BOOT ]; then
+            BLOCK=/dev/block/platform/11120000.ufs/by-name/BOOT;
+          elif [ -e /dev/block/by-name/BOOT ]; then
+            BLOCK=/dev/block/by-name/BOOT;
+          else
+            BLOCK=auto;
+          fi;
+          IS_SLOT_DEVICE=0;
+          RAMDISK_COMPRESSION=auto;
+          PATCH_VBMETA_FLAG=auto;
 
           . tools/ak3-core.sh;
 
-          BL_INFO="$(getprop ro.bootloader)$(getprop ro.boot.bootloader)$(getprop ro.boot.em.model)"
-          if [ -n "$BL_INFO" ]; then
-            case "$BL_INFO" in
-              *__MODEL_PREFIX__*) ;;
-              *) abort " ! This ZIP is for __MODEL_LABEL__ only (detected: $BL_INFO)." ;;
-            esac
-          fi
+          sleep 2;
+          BL=$(getprop ro.boot.bootloader);
+          [ -z "$BL" ] && BL=$(getprop ro.bootloader);
+          [ -z "$BL" ] && BL=$(grep -o 'androidboot.bootloader=[^ ]*' /proc/cmdline 2>/dev/null | cut -d= -f2);
 
-          ui_print " "
-          ui_print "Rakuen9810Kernel __ONEUI__ / __VARIANT__"
-          ui_print "Device: __MODEL_LABEL__"
-          ui_print " "
+          case "$BL" in
+            G960*) TARGET_DEV="starlte"; MODEL_NAME="starlte (Galaxy S9)" ;;
+            G965*) TARGET_DEV="star2lte"; MODEL_NAME="star2lte (Galaxy S9+)" ;;
+            N960*) TARGET_DEV="crownlte"; MODEL_NAME="crownlte (Galaxy Note 9)" ;;
+            *)
+              DEV_PROP=$(getprop ro.product.device);
+              [ -z "$DEV_PROP" ] && DEV_PROP=$(getprop ro.build.product);
+              case "$DEV_PROP" in
+                starlte*)  TARGET_DEV="starlte"; MODEL_NAME="starlte (Galaxy S9)" ;;
+                star2lte*) TARGET_DEV="star2lte"; MODEL_NAME="star2lte (Galaxy S9+)" ;;
+                crownlte*) TARGET_DEV="crownlte"; MODEL_NAME="crownlte (Galaxy Note 9)" ;;
+                *) abort " ! Unsupported device (BL: ${BL:-none}, DEV: ${DEV_PROP:-none}). Exynos 9810 only!" ;;
+              esac
+            ;;
+          esac;
 
-          dump_boot;
-          write_boot;
+          [ "$TARGET_DEV" = "__DEVICE__" ] || abort " ! This ZIP is for __MODEL_LABEL__ only (detected: $TARGET_DEV).";
+
+          ui_print "--------------------------------------";
+          ui_print " Kernel     : Rakuen9810Kernel";
+          ui_print " Edition    : __ONEUI__";
+          ui_print " Variant    : __VARIANT_DESC__";
+          ui_print " Base       : Linux 4.9.337 (Exy9810)";
+          ui_print " Target     : __TARGET_ANDROID__";
+          ui_print " Device     : $MODEL_NAME";
+          ui_print " Bootloader : ${BL:-fallback}";
+          ui_print " Maintainer : cq61tech";
+          ui_print "--------------------------------------";
+          sleep 1;
+
+          ui_print " > Extracting current boot image...";
+          split_boot;
+          sleep 1;
+
+          ui_print " > Injecting Rakuen9810Kernel into BOOT...";
+          flash_boot;
+
+          ui_print " > Done! Kitty left the boot image intact.";
           AK_EOF
 
           sed -i \
             -e "s|__ONEUI__|${ONEUI}|g" \
             -e "s|__VARIANT__|${VARIANT}${SE_TAG}|g" \
+            -e "s|__VARIANT_DESC__|${VARIANT_DESC}|g" \
+            -e "s|__TARGET_ANDROID__|${TARGET_ANDROID}|g" \
             -e "s|__DEVICE__|${DEVICE}|g" \
-            -e "s|__MODEL_PREFIX__|${MODEL_PREFIX}|g" \
             -e "s|__MODEL_LABEL__|${MODEL_LABEL}|g" \
             ak3/anykernel.sh
           chmod 755 ak3/anykernel.sh
