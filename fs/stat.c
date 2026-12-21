@@ -195,7 +195,6 @@ extern struct static_key_true ksu_su_compat_enabled;
 extern bool __ksu_is_allow_uid_for_current(uid_t uid);
 extern int ksu_handle_stat(int *dfd, struct filename **filename, int *flags);
 #endif
-#endif
 
 /**
  * vfs_statx - Get basic and extra attributes by filename
