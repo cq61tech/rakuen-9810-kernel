@@ -191,7 +191,9 @@ jobs:
           esac
 
           rm -f arch/arm64/configs/tmp_defconfig
-          cp -f "arch/arm64/configs/${BASE_CFG}" arch/arm64/configs/tmp_defconfig
+          cp -f arch/arm64/configs/exynos9810_defconfig arch/arm64/configs/tmp_defconfig
+          echo "" >> arch/arm64/configs/tmp_defconfig
+          cat "arch/arm64/configs/${BASE_CFG}" >> arch/arm64/configs/tmp_defconfig
           echo "" >> arch/arm64/configs/tmp_defconfig
           cat arch/arm64/configs/eur_defconfig >> arch/arm64/configs/tmp_defconfig
           echo "" >> arch/arm64/configs/tmp_defconfig
@@ -232,7 +234,8 @@ jobs:
 
           export LOCALVERSION="-Rakuen9810-${ONEUI}-${VARIANT}${SE_TAG}"
           make ARCH=arm64 CC=clang tmp_defconfig
-          grep -E "^(# )?CONFIG_(KSU|KSU_MANUAL_HOOK|ALWAYS_PERMISSIVE|LOCALVERSION)=" .config || true
+          grep -E "^(# )?CONFIG_(BPF_SYSCALL|CGROUP_BPF|KSU|KSU_MANUAL_HOOK|ALWAYS_PERMISSIVE|LOCALVERSION)=" .config || true
+          grep -q "^CONFIG_BPF_SYSCALL=y$" .config || { echo "CONFIG_BPF_SYSCALL kapali!"; exit 1; }
           make ARCH=arm64 CC=clang -j"$(nproc --all)"
 
           test -f arch/arm64/boot/Image || { echo "Image failed to compile"; exit 1; }
