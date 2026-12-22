@@ -1,0 +1,598 @@
+name: "5. Build & Release ANI 3-ZIP"
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "GitHub Release tag (e.g. v1.2.4). Leave empty for Artifacts only"
+        required: false
+        default: ""
+      devices:
+        description: "Devices to package (All = 3 ANI ZIPs)"
+        type: choice
+        default: "All"
+        options:
+          - All
+          - star2lte
+          - starlte
+          - crownlte
+      variant:
+        description: "Kernel variants to include"
+        type: choice
+        default: "All"
+        options:
+          - All
+          - Vanilla
+          - BakaSU
+          - SuSFS
+      include_aosp:
+        description: "Include AOSP (Android 13-17)"
+        type: boolean
+        default: true
+      include_oneui7:
+        description: "Include One UI 7 (Android 15)"
+        type: boolean
+        default: true
+      include_oneui8:
+        description: "Include One UI 8 (Android 16)"
+        type: boolean
+        default: true
+      selinux:
+        description: "One UI SELinux mode"
+        type: choice
+        default: "Enforcing"
+        options:
+          - Enforcing
+          - Permissive
+      compiler:
+        description: "One UI LLVM Clang toolchain"
+        type: choice
+        default: "clang18"
+        options:
+          - clang18
+          - clang20
+      rkm_version:
+        description: "RKM version shown in installer notices"
+        required: false
+        default: "v0.1.4"
+      no_welcome_icon:
+        description: "Hide welcome screen icon"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  setup:
+    name: Prepare Matrix
+    runs-on: ubuntu-22.04
+    outputs:
+      aosp_matrix: ${{ steps.mat.outputs.aosp_matrix }}
+      oneui_matrix: ${{ steps.mat.outputs.oneui_matrix }}
+      device_matrix: ${{ steps.mat.outputs.device_matrix }}
+      has_aosp: ${{ steps.mat.outputs.has_aosp }}
+      has_oneui: ${{ steps.mat.outputs.has_oneui }}
+      version_label: ${{ steps.mat.outputs.version_label }}
+    steps:
+      - id: mat
+        env:
+          DEVICES_IN: ${{ inputs.devices }}
+          VARIANT_IN: ${{ inputs.variant }}
+          INC_AOSP: ${{ inputs.include_aosp }}
+          INC_OUI7: ${{ inputs.include_oneui7 }}
+          INC_OUI8: ${{ inputs.include_oneui8 }}
+          REL_TAG: ${{ inputs.release_tag }}
+        run: |
+          python3 - << 'PY' >> "$GITHUB_OUTPUT"
+          import datetime, json, os
+
+          dev_in = os.environ["DEVICES_IN"]
+          var_in = os.environ["VARIANT_IN"]
+          inc_aosp = os.environ["INC_AOSP"] == "true"
+          inc_oui7 = os.environ["INC_OUI7"] == "true"
+          inc_oui8 = os.environ["INC_OUI8"] == "true"
+          rel_tag = os.environ["REL_TAG"].strip()
+
+          devices = ["starlte", "star2lte", "crownlte"] if dev_in == "All" else [dev_in]
+          variants = ["Vanilla", "BakaSU", "SuSFS"] if var_in == "All" else [var_in]
+
+          aosp_branches = {
+              "Vanilla": "rakuen-a17",
+              "BakaSU": "rakuen-a17-bakasu",
+              "SuSFS": "rakuen-a17-susfs",
+          }
+          aosp_matrix = []
+          if inc_aosp:
+              for slot, cfg_mode in (("a1314", "Legacy"), ("a1517", "Modern")):
+                  for v in variants:
+                      for d in devices:
+                          aosp_matrix.append({
+                              "slot": slot,
+                              "cfg_mode": cfg_mode,
+                              "variant": v,
+                              "branch": aosp_branches[v],
+                              "device": d,
+                          })
+
+          oneui_branches = {
+              ("OneUI7", "Vanilla"): "rakuen-oneui7",
+              ("OneUI7", "BakaSU"): "rakuen-oneui7-bakasu",
+              ("OneUI7", "SuSFS"): "rakuen-oneui7-susfs",
+              ("OneUI8", "Vanilla"): "rakuen-oneui8",
+              ("OneUI8", "BakaSU"): "rakuen-oneui8-bakasu",
+              ("OneUI8", "SuSFS"): "rakuen-oneui8-susfs",
+          }
+          oneuis = []
+          if inc_oui7:
+              oneuis.append("OneUI7")
+          if inc_oui8:
+              oneuis.append("OneUI8")
+
+          oneui_matrix = [
+              {"oneui": o, "slot": o.lower(), "branch": oneui_branches[(o, v)], "variant": v, "device": d}
+              for o in oneuis
+              for v in variants
+              for d in devices
+          ]
+
+          if not aosp_matrix and not oneui_matrix:
+              raise SystemExit("En az bir ROM ailesi (AOSP / OneUI7 / OneUI8) secili olmali.")
+
+          ver_label = rel_tag if rel_tag else ("dev-" + datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d"))
+          print("aosp_matrix=" + json.dumps(aosp_matrix))
+          print("oneui_matrix=" + json.dumps(oneui_matrix))
+          print("device_matrix=" + json.dumps([{"device": d} for d in devices]))
+          print("has_aosp=" + ("true" if aosp_matrix else "false"))
+          print("has_oneui=" + ("true" if oneui_matrix else "false"))
+          print("version_label=" + ver_label)
+          PY
+
+  build_aosp:
+    name: AOSP ${{ matrix.slot }}-${{ matrix.variant }} (${{ matrix.device }})
+    needs: setup
+    if: needs.setup.outputs.has_aosp == 'true'
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.setup.outputs.aosp_matrix) }}
+    steps:
+      - name: Checkout AOSP Source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.branch }}
+          path: kernel
+          fetch-depth: 1
+          submodules: recursive
+
+      - name: Install Build Dependencies
+        run: |
+          sudo add-apt-repository universe -y || true
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex \
+            git libssl-dev libelf-dev libncurses5-dev python3 libtinfo5 \
+            cpio lz4 zstd dwarves zip unzip || sudo apt-get install -y bc bison \
+            build-essential ccache curl flex git libssl-dev libelf-dev \
+            libncurses-dev python3 cpio lz4 zstd dwarves zip unzip
+
+      - name: Cache Toolchains
+        id: cache-tc
+        uses: actions/cache@v4
+        with:
+          path: toolchain
+          key: rakuen-tc-r365631c-gcc49-v1
+
+      - name: Download Clang r365631c & GCC 4.9
+        if: steps.cache-tc.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p toolchain/clang
+          curl -fSL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/ee5ad7f5229892ff06b476e5b5a11ca1f39bf3a9/clang-r365631c.tar.gz" -o clang.tar.gz \
+            || curl -fSL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/android11-release/clang-r365631c.tar.gz" -o clang.tar.gz
+          tar -xzf clang.tar.gz -C toolchain/clang
+          rm -f clang.tar.gz
+          git clone --depth=1 https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/aarch64/aarch64-linux-android-4.9 -b android11-release toolchain/gcc64
+          git clone --depth=1 https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/arm/arm-linux-androideabi-4.9 -b android11-release toolchain/gcc32
+
+      - name: Compile AOSP Kernel
+        env:
+          CFG_MODE: ${{ matrix.cfg_mode }}
+          VARIANT: ${{ matrix.variant }}
+          DEVICE: ${{ matrix.device }}
+          KVER: ${{ needs.setup.outputs.version_label }}
+        run: |
+          set -euo pipefail
+          TC_DIR="$(pwd)/toolchain"
+          export PATH="$TC_DIR/clang/bin:$TC_DIR/gcc64/bin:$TC_DIR/gcc32/bin:$PATH"
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export CROSS_COMPILE=aarch64-linux-android-
+          export CROSS_COMPILE_ARM32=arm-linux-androideabi-
+          export CLANG_TRIPLE=aarch64-linux-gnu-
+          export CC=clang
+          export KBUILD_BUILD_USER=cq61tech
+          export KBUILD_BUILD_HOST=RakuenCI
+
+          cd kernel
+          [ -e KernelSU/.git ] && (git -C KernelSU fetch --unshallow --tags 2>/dev/null || git -C KernelSU fetch --tags 2>/dev/null || true)
+          sed -i 's/#define ZSTD_FALLTHROUGH .*/#define ZSTD_FALLTHROUGH do {} while (0)/' lib/zstd/common/compiler.h || true
+
+          make O=out ARCH=arm64 CC=clang \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-android- \
+            CROSS_COMPILE_ARM32=arm-linux-androideabi- \
+            "exynos9810-${DEVICE}_defconfig"
+
+          ./scripts/config --file out/.config --set-str CONFIG_LOCALVERSION "-Rakuen9810-${KVER}-${CFG_MODE}-${VARIANT}"
+          ./scripts/config --file out/.config --disable CONFIG_LOCALVERSION_AUTO
+
+          if [ "$CFG_MODE" = "Legacy" ]; then
+            ./scripts/config --file out/.config --disable CONFIG_RAKUEN_MODERN_BPF_SPOOF
+            ./scripts/config --file out/.config --disable CONFIG_DEBUG_INFO_BTF
+            ./scripts/config --file out/.config --disable CONFIG_DEBUG_INFO
+            ./scripts/config --file out/.config --disable CONFIG_DEBUG_INFO_DWARF4
+            ./scripts/config --file out/.config --disable CONFIG_DEBUG_ATOMIC_SLEEP
+            ./scripts/config --file out/.config --disable CONFIG_DEBUG_LIST
+          else
+            ./scripts/config --file out/.config --enable CONFIG_RAKUEN_MODERN_BPF_SPOOF
+          fi
+
+          make O=out ARCH=arm64 CC=clang \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-android- \
+            CROSS_COMPILE_ARM32=arm-linux-androideabi- \
+            olddefconfig
+
+          make -j"$(nproc --all)" O=out ARCH=arm64 CC=clang \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-android- \
+            CROSS_COMPILE_ARM32=arm-linux-androideabi- \
+            KCFLAGS="-Wno-error -Wno-missing-braces" \
+            Image.samsung
+
+          mkdir -p ../staged_out
+          cp out/arch/arm64/boot/Image ../staged_out/Image
+          [ -f out/arch/arm64/boot/dt.img ] && cp out/arch/arm64/boot/dt.img ../staged_out/dt.img
+          ls -lh ../staged_out/
+
+      - name: Upload AOSP Raw Output
+        uses: actions/upload-artifact@v4
+        with:
+          name: raw-aosp-${{ matrix.slot }}-${{ matrix.variant }}-${{ matrix.device }}
+          path: staged_out/
+          retention-days: 1
+          if-no-files-found: error
+
+  build_oneui:
+    name: ${{ matrix.oneui }}-${{ matrix.variant }} (${{ matrix.device }})
+    needs: setup
+    if: needs.setup.outputs.has_oneui == 'true'
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.setup.outputs.oneui_matrix) }}
+    steps:
+      - name: Checkout One UI Source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.branch }}
+          path: kernel
+          fetch-depth: 1
+          submodules: recursive
+
+      - name: Install Build Dependencies
+        run: |
+          sudo add-apt-repository universe -y || true
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex \
+            git libssl-dev libelf-dev libncurses5-dev python3 libtinfo5 \
+            cpio lz4 zstd dwarves zip unzip || sudo apt-get install -y bc bison \
+            build-essential ccache curl flex git libssl-dev libelf-dev \
+            libncurses-dev python3 cpio lz4 zstd dwarves zip unzip
+
+      - name: Restore Clang Toolchain Cache
+        id: cache-tc
+        uses: actions/cache/restore@v4
+        with:
+          path: toolchain
+          key: rakuen-oneui-tc-${{ inputs.compiler }}-v1
+
+      - name: Download Google Clang
+        if: steps.cache-tc.outputs.cache-hit != 'true'
+        env:
+          COMPILER: ${{ inputs.compiler }}
+        run: |
+          set -euo pipefail
+          if [ "$COMPILER" = "clang20" ]; then
+            URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r547379.tar.gz"
+          else
+            URL="https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/llvm-r522817/clang-r522817.tar.gz"
+          fi
+          OK=0
+          for i in 1 2 3 4 5; do
+            echo "Clang attempt $i/5"
+            rm -rf toolchain/clang clang.tar.gz
+            mkdir -p toolchain/clang
+            if curl -fSL --connect-timeout 30 --max-time 600 "$URL" -o clang.tar.gz && tar -xzf clang.tar.gz -C toolchain/clang; then
+              OK=1
+              break
+            fi
+            sleep 15
+          done
+          rm -f clang.tar.gz
+          test "$OK" -eq 1 || { echo "Clang download failed"; exit 1; }
+          test -x toolchain/clang/bin/clang || { echo "clang missing"; exit 1; }
+
+      - name: Save Clang Toolchain Cache
+        if: steps.cache-tc.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: toolchain
+          key: rakuen-oneui-tc-${{ inputs.compiler }}-v1
+
+      - name: Compile One UI Kernel & DTB
+        env:
+          ONEUI: ${{ matrix.oneui }}
+          VARIANT: ${{ matrix.variant }}
+          DEVICE: ${{ matrix.device }}
+          SELINUX: ${{ inputs.selinux }}
+        run: |
+          set -euo pipefail
+          TC_DIR="$(pwd)/toolchain/clang"
+          export PATH="$TC_DIR/bin:$TC_DIR/lib:$PATH"
+          export CC="$TC_DIR/bin/clang"
+          export REAL_CC="$TC_DIR/bin/clang"
+          export LD="$TC_DIR/bin/ld.lld"
+          export AR="$TC_DIR/bin/llvm-ar"
+          export NM="$TC_DIR/bin/llvm-nm"
+          export OBJCOPY="$TC_DIR/bin/llvm-objcopy"
+          export OBJDUMP="$TC_DIR/bin/llvm-objdump"
+          export READELF="$TC_DIR/bin/llvm-readelf"
+          export STRIP="$TC_DIR/bin/llvm-strip"
+          export LLVM=1
+          export KALLSYMS_EXTRA_PASS=1
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export ANDROID_MAJOR_VERSION=q
+          export PLATFORM_VERSION=13.0.0
+          export CONFIG_THINLTO=y
+          export CONFIG_UNIFIEDLTO=y
+          export CONFIG_LLVM_MLGO_REGISTER=y
+          export CONFIG_LLVM_POLLY=y
+          export CONFIG_LLVM_DFA_JUMP_THREAD=y
+          export KBUILD_BUILD_USER=cq61tech
+          export KBUILD_BUILD_HOST=RakuenCI
+
+          cd kernel
+          case "$DEVICE" in
+            starlte)
+              BASE_CFG="starlte_defconfig"
+              export CONFIG_MACH_EXYNOS9810_STARLTE_EUR_OPEN=y
+              ;;
+            star2lte)
+              BASE_CFG="star2lte_defconfig"
+              export CONFIG_MACH_EXYNOS9810_STAR2LTE_EUR_OPEN=y
+              ;;
+            crownlte)
+              BASE_CFG="crownlte_defconfig"
+              export CONFIG_MACH_EXYNOS9810_CROWNLTE_EUR_OPEN=y
+              ;;
+            *)
+              echo "Unknown device: $DEVICE"
+              exit 1
+              ;;
+          esac
+
+          rm -f arch/arm64/configs/tmp_defconfig
+          cp -f arch/arm64/configs/exynos9810_defconfig arch/arm64/configs/tmp_defconfig
+          echo "" >> arch/arm64/configs/tmp_defconfig
+          cat "arch/arm64/configs/${BASE_CFG}" >> arch/arm64/configs/tmp_defconfig
+          echo "" >> arch/arm64/configs/tmp_defconfig
+          cat arch/arm64/configs/eur_defconfig >> arch/arm64/configs/tmp_defconfig
+          echo "" >> arch/arm64/configs/tmp_defconfig
+          cat arch/arm64/configs/apollo_defconfig >> arch/arm64/configs/tmp_defconfig
+          echo "" >> arch/arm64/configs/tmp_defconfig
+
+          SE_TAG=""
+          if [ "$SELINUX" = "Permissive" ]; then
+            echo "CONFIG_ALWAYS_PERMISSIVE=y" >> arch/arm64/configs/tmp_defconfig
+            SE_TAG="-Permissive"
+          fi
+
+          if [ "$VARIANT" = "BakaSU" ] || [ "$VARIANT" = "SuSFS" ]; then
+            if [ -d KernelSU ]; then
+              if [ "$(git -C KernelSU rev-parse --is-shallow-repository 2>/dev/null)" = "true" ]; then
+                git -C KernelSU fetch --unshallow --tags origin || git -C KernelSU fetch --unshallow || true
+              else
+                git -C KernelSU fetch --tags origin || true
+              fi
+              CNT="$(git -C KernelSU rev-list --count HEAD)"
+              echo "KernelSU HEAD: $(git -C KernelSU rev-parse --short=8 HEAD) | count=${CNT}"
+              test "${CNT}" -gt 1000 || { echo "KernelSU shallow kaldi (count=${CNT})"; exit 1; }
+            fi
+          fi
+
+          if [ "$VARIANT" = "BakaSU" ]; then
+            cat <<'KSU_EOF' >> arch/arm64/configs/tmp_defconfig
+          # CONFIG_KPROBES is not set
+          CONFIG_KALLSYMS=y
+          CONFIG_KALLSYMS_ALL=y
+          CONFIG_OVERLAY_FS=y
+          CONFIG_TMPFS_XATTR=y
+          CONFIG_TMPFS_POSIX_ACL=y
+          CONFIG_KSU=y
+          # CONFIG_KSU_DEBUG is not set
+          CONFIG_KSU_MULTI_MANAGER_SUPPORT=y
+          CONFIG_KSU_MANUAL_HOOK=y
+          CONFIG_KSU_MANUAL_HOOK_AUTO_SETUID_HOOK=y
+          CONFIG_KSU_MANUAL_HOOK_AUTO_INITRC_HOOK=y
+          CONFIG_KSU_MANUAL_HOOK_AUTO_INPUT_HOOK=y
+          # CONFIG_KSU_TRACEPOINT_HOOK is not set
+          # CONFIG_KSU_SUSFS is not set
+          KSU_EOF
+          elif [ "$VARIANT" = "SuSFS" ]; then
+            cat <<'SUS_EOF' >> arch/arm64/configs/tmp_defconfig
+          # CONFIG_KPROBES is not set
+          CONFIG_KALLSYMS=y
+          CONFIG_KALLSYMS_ALL=y
+          CONFIG_OVERLAY_FS=y
+          CONFIG_TMPFS_XATTR=y
+          CONFIG_TMPFS_POSIX_ACL=y
+          CONFIG_KSU=y
+          # CONFIG_KSU_DEBUG is not set
+          CONFIG_KSU_MULTI_MANAGER_SUPPORT=y
+          # CONFIG_KSU_TRACEPOINT_HOOK is not set
+          # CONFIG_KSU_MANUAL_HOOK is not set
+          CONFIG_KSU_SUSFS=y
+          CONFIG_KSU_SUSFS_SUS_PATH=y
+          CONFIG_KSU_SUSFS_SUS_MOUNT=y
+          CONFIG_KSU_SUSFS_SUS_KSTAT=y
+          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
+          CONFIG_KSU_SUSFS_ENABLE_LOG=y
+          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
+          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
+          CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
+          CONFIG_KSU_SUSFS_SUS_MAP=y
+          # CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER is not set
+          SUS_EOF
+          else
+            echo "# CONFIG_KSU is not set" >> arch/arm64/configs/tmp_defconfig
+          fi
+
+          export LOCALVERSION="-Rakuen9810-${ONEUI}-${VARIANT}${SE_TAG}"
+          make ARCH=arm64 CC=clang tmp_defconfig
+          grep -q "^CONFIG_BPF_SYSCALL=y$" .config || { echo "CONFIG_BPF_SYSCALL kapali"; exit 1; }
+          if [ "$VARIANT" = "BakaSU" ]; then
+            grep -q "^CONFIG_KSU=y$" .config || { echo "CONFIG_KSU kapali"; exit 1; }
+            grep -q "^CONFIG_KSU_MANUAL_HOOK=y$" .config || { echo "CONFIG_KSU_MANUAL_HOOK kapali"; exit 1; }
+          elif [ "$VARIANT" = "SuSFS" ]; then
+            grep -q "^CONFIG_KSU=y$" .config || { echo "CONFIG_KSU kapali"; exit 1; }
+            grep -q "^CONFIG_KSU_SUSFS=y$" .config || { echo "CONFIG_KSU_SUSFS kapali"; exit 1; }
+            python3 -c 'import pathlib; p=pathlib.Path("drivers/kernelsu/manager/throne_tracker.c"); s=p.read_text() if p.exists() else ""; old="#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER\n#include <linux/susfs.h>\n#endif"; new="#if defined(CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER) || defined(CONFIG_KSU_SUSFS_SUS_PATH)\n#include <linux/susfs.h>\n#endif"; (p.write_text(s.replace(old,new,1)),print("Patched throne_tracker.c susfs.h guard")) if old in s else None'
+            python3 -c 'import pathlib; p=pathlib.Path("drivers/kernelsu/supercall/dispatch.c"); s=p.read_text() if p.exists() else ""; old="    case CMD_SUSFS_SET_SUS_PATH_UID_FILTER: {\n        susfs_set_sus_path_uid_filter(arg);\n        return 0;\n    }"; new="#if 0\n    case CMD_SUSFS_SET_SUS_PATH_UID_FILTER: {\n        susfs_set_sus_path_uid_filter(arg);\n        return 0;\n    }\n#endif"; (p.write_text(s.replace(old,new,1)),print("Patched dispatch.c CMD_SUSFS_SET_SUS_PATH_UID_FILTER")) if old in s else print("dispatch.c pattern not found")'
+            python3 -c 'import pathlib; p=pathlib.Path("drivers/kernelsu/selinux/sepolicy.c"); s=p.read_text() if p.exists() else ""; o1="#ifdef CONFIG_KSU_SUSFS\n        susfs_add_sus_avd_allowed_by_type(src->value, tgt->value, cls->value, node->datum.u.data);\n#endif // #ifdef CONFIG_KSU_SUSFS"; n1="#if 0\n#ifdef CONFIG_KSU_SUSFS\n        susfs_add_sus_avd_allowed_by_type(src->value, tgt->value, cls->value, node->datum.u.data);\n#endif // #ifdef CONFIG_KSU_SUSFS\n#endif"; o2="#ifdef CONFIG_KSU_SUSFS\n    susfs_add_sus_type(type_name, type->value);\n#endif // #ifdef CONFIG_KSU_SUSFS"; n2="#if 0\n#ifdef CONFIG_KSU_SUSFS\n    susfs_add_sus_type(type_name, type->value);\n#endif // #ifdef CONFIG_KSU_SUSFS\n#endif"; ok1=o1 in s; s=s.replace(o1,n1,1) if ok1 else s; print("Patched sepolicy.c avd" if ok1 else "MISS sepolicy.c avd"); ok2=o2 in s; s=s.replace(o2,n2,1) if ok2 else s; print("Patched sepolicy.c type" if ok2 else "MISS sepolicy.c type"); p.write_text(s) if (ok1 or ok2) else None'
+          fi
+
+          make ARCH=arm64 CC=clang -j"$(nproc --all)"
+          test -f arch/arm64/boot/Image || { echo "Image failed to compile"; exit 1; }
+          test -f arch/arm64/boot/dtb.img || { echo "dtb.img failed to compile"; exit 1; }
+
+          mkdir -p ../staged_out
+          cp -f arch/arm64/boot/Image ../staged_out/Image
+          cp -f arch/arm64/boot/dtb.img ../staged_out/dt.img
+          ls -lh ../staged_out/
+
+      - name: Upload One UI Raw Output
+        uses: actions/upload-artifact@v4
+        with:
+          name: raw-${{ matrix.slot }}-${{ matrix.variant }}-${{ matrix.device }}
+          path: staged_out/
+          retention-days: 1
+          if-no-files-found: error
+
+  package:
+    name: Package ANI (${{ matrix.device }})
+    needs: [setup, build_aosp, build_oneui]
+    if: |
+      always() &&
+      needs.setup.result == 'success' &&
+      (needs.build_aosp.result == 'success' || needs.build_aosp.result == 'skipped') &&
+      (needs.build_oneui.result == 'success' || needs.build_oneui.result == 'skipped') &&
+      (needs.build_aosp.result == 'success' || needs.build_oneui.result == 'success')
+    runs-on: ubuntu-22.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJson(needs.setup.outputs.device_matrix) }}
+    steps:
+      - name: Checkout Installer Assets (main)
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: repo
+          fetch-depth: 1
+          sparse-checkout: installer
+
+      - name: Download Device Payloads
+        uses: actions/download-artifact@v4
+        with:
+          pattern: raw-*-*-${{ matrix.device }}
+          path: staged
+
+      - name: Build ANI ZIP
+        env:
+          DEVICE: ${{ matrix.device }}
+          VER: ${{ needs.setup.outputs.version_label }}
+          RKM_VER: ${{ inputs.rkm_version }}
+          NO_ICON: ${{ inputs.no_welcome_icon }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update && sudo apt-get install -y zip unzip
+          EXTRA_ARGS=""
+          [ "$NO_ICON" = "true" ] && EXTRA_ARGS="--no-welcome-icon"
+          python3 repo/installer/build_ani_ci.py \
+            --device "$DEVICE" \
+            --version "$VER" \
+            --rkm-ver "${RKM_VER:-v0.1.4}" \
+            --ani-zip repo/installer/ani-ak3.zip \
+            --banner repo/installer/banner \
+            --logo repo/installer/rakuen_logo_128.png \
+            --staged-dir staged \
+            --out-dir release_out \
+            $EXTRA_ARGS
+          ls -lh release_out/
+
+      - name: Upload ANI ZIP Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Rakuen9810-ANI-${{ matrix.device }}
+          path: release_out/*.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release (${{ inputs.release_tag }})
+    needs: package
+    if: inputs.release_tag != '' && needs.package.result == 'success'
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download ANI ZIPs
+        uses: actions/download-artifact@v4
+        with:
+          pattern: Rakuen9810-ANI-*
+          path: final_zips
+          merge-multiple: true
+
+      - name: Create or Update Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.release_tag }}
+          REPO: ${{ github.repository }}
+          RKM_VER: ${{ inputs.rkm_version }}
+        run: |
+          set -euo pipefail
+          cd final_zips
+          ls -lh *.zip
+          SHA_TABLE="$(sha256sum *.zip)"
+          cat <<EON > ../release_notes.md
+          Rakuen9810Kernel ${TAG} AROMA-Next (ANI) interactive packages for Exynos 9810 (starlte / star2lte / crownlte).
+
+          Each ZIP includes automatic ROM/version detection and lets you pick:
+          - **ROM Base:** One UI 7, One UI 8, or AOSP / Pixel (Android 13-17)
+          - **Variant:** Vanilla, BakaSU, or SuSFS v2.3.0
+
+          Paired manager: **Rakuen Kernel Manager ${RKM_VER:-v0.1.4}**
+
+          \`\`\`
+          ${SHA_TABLE}
+          \`\`\`
+          EON
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" *.zip -R "$REPO" --clobber
+            gh release edit "$TAG" -R "$REPO" --notes-file ../release_notes.md
+          else
+            gh release create "$TAG" *.zip -R "$REPO" \
+              --title "Rakuen9810Kernel ${TAG}" \
+              --notes-file ../release_notes.md
+          fi
