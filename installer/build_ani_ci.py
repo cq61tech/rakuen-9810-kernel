@@ -554,7 +554,7 @@ def main() -> None:
     device = args.device
     model = MODEL_MAP[device]
     staged_dir = pathlib.Path(args.staged_dir)
-    out_dir = pathlib.Path(args.out_dir)
+    out_dir = pathlib.Path(args.out_dir).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     out_zip = out_dir / f"Rakuen9810-ANI-{device}-{args.version}.zip"
 
