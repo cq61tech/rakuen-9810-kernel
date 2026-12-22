@@ -298,6 +298,7 @@ jobs:
           elif [ "$VARIANT" = "SuSFS" ]; then
             grep -q "^CONFIG_KSU=y$" .config || { echo "CONFIG_KSU kapali!"; exit 1; }
             grep -q "^CONFIG_KSU_SUSFS=y$" .config || { echo "CONFIG_KSU_SUSFS kapali!"; exit 1; }
+            python3 -c 'import pathlib; p=pathlib.Path("drivers/kernelsu/manager/throne_tracker.c"); s=p.read_text() if p.exists() else ""; old="#ifdef CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER\n#include <linux/susfs.h>\n#endif"; new="#if defined(CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER) || defined(CONFIG_KSU_SUSFS_SUS_PATH)\n#include <linux/susfs.h>\n#endif"; (p.write_text(s.replace(old,new,1)),print("Patched throne_tracker.c susfs.h guard")) if old in s else None'
           fi
           make ARCH=arm64 CC=clang -j"$(nproc --all)"
 
