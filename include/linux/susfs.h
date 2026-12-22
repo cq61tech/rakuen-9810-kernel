@@ -240,4 +240,8 @@ void susfs_start_sdcard_monitor_fn(void);
 /* susfs_init */
 void susfs_init(void);
 
+
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+void susfs_parse_sus_path_app_strings(void);
+#endif
 #endif

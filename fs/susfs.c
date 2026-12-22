@@ -1562,3 +1562,7 @@ void susfs_init(void) {\
 /* No module exit is needed becuase it should never be a loadable kernel module */
 //void __init susfs_exit(void)
 
+#ifdef CONFIG_KSU_SUSFS_SUS_PATH
+/* Compat stub for BakaSU fa2d5e6d throne_tracker.c on SuSFS v2.3.0 */
+void susfs_parse_sus_path_app_strings(void) {}
+#endif
