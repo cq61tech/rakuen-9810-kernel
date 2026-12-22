@@ -190,11 +190,16 @@
 
       const assets = Array.isArray(data.assets) ? data.assets : [];
       const zips = assets.filter((a) => /\.zip$/i.test(a.name || ""));
+      const aniZips = zips.filter((a) => /-ANI-/i.test(a.name || ""));
       if (dlBtn) dlBtn.href = data.html_url || KERNEL_FALLBACK;
       if (dlMeta) {
-        dlMeta.textContent = zips.length > 0
-          ? tag + " · " + zips.length + " Unified9810 ZIPs"
-          : tag + " · starlte · star2lte · crownlte";
+        if (aniZips.length > 0) {
+          dlMeta.textContent = tag + " · " + aniZips.length + " ANI ZIPs (starlte / star2lte / crownlte)";
+        } else if (zips.length > 0) {
+          dlMeta.textContent = tag + " · " + zips.length + " ZIPs";
+        } else {
+          dlMeta.textContent = tag + " · starlte · star2lte · crownlte";
+        }
       }
     } catch (_) {
       if (versionEl) versionEl.textContent = "Latest";
