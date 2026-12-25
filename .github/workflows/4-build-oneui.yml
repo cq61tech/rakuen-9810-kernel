@@ -288,10 +288,20 @@ jobs:
             echo "# CONFIG_KSU is not set" >> arch/arm64/configs/tmp_defconfig
           fi
 
+          cat <<'ZRAM_EOF' >> arch/arm64/configs/tmp_defconfig
+          CONFIG_ZRAM=y
+          CONFIG_ZRAM_DEFAULT_COMP_ALGORITHM="lz4"
+          CONFIG_CRYPTO_LZ4=y
+          CONFIG_CRYPTO_ZSTD=y
+          CONFIG_ZSTD_COMPRESS=y
+          CONFIG_ZSTD_DECOMPRESS=y
+          ZRAM_EOF
           export LOCALVERSION="-Rakuen9810-${ONEUI}-${VARIANT}${SE_TAG}"
           make ARCH=arm64 CC=clang tmp_defconfig
-          grep -E "^(# )?CONFIG_(BPF_SYSCALL|CGROUP_BPF|KSU|KSU_MANUAL_HOOK|KSU_SUSFS|ALWAYS_PERMISSIVE|LOCALVERSION)=" .config || true
+          grep -E "^(# )?CONFIG_(BPF_SYSCALL|CGROUP_BPF|KSU|KSU_MANUAL_HOOK|KSU_SUSFS|ALWAYS_PERMISSIVE|LOCALVERSION|ZRAM|CRYPTO_ZSTD|CRYPTO_LZ4|IKCONFIG_PROC)=" .config || true
           grep -q "^CONFIG_BPF_SYSCALL=y$" .config || { echo "CONFIG_BPF_SYSCALL kapali!"; exit 1; }
+          grep -q "^CONFIG_ZRAM=y$" .config || { echo "CONFIG_ZRAM kapali!"; exit 1; }
+          grep -q "^CONFIG_CRYPTO_ZSTD=y$" .config || { echo "CONFIG_CRYPTO_ZSTD kapali!"; exit 1; }
           if [ "$VARIANT" = "BakaSU" ]; then
             grep -q "^CONFIG_KSU=y$" .config || { echo "CONFIG_KSU kapali!"; exit 1; }
             grep -q "^CONFIG_KSU_MANUAL_HOOK=y$" .config || { echo "CONFIG_KSU_MANUAL_HOOK kapali!"; exit 1; }
