@@ -25,6 +25,7 @@
 #include <linux/uaccess.h>
 #include <linux/regmap.h>
 #include <linux/sec_sysfs.h>
+#include <linux/mutex.h>
 
 #define SEC_LED_SPECIFIC
 
@@ -113,6 +114,15 @@ enum max77705_led_pattern {
 
 static struct device *led_dev;
 
+/* Rakuen9810 LED Studio state */
+static DEFINE_MUTEX(rakuen_led_lock);
+static u8 rakuen_override;
+static unsigned int rakuen_fade_ms;
+static u8 rakuen_cur_r, rakuen_cur_g, rakuen_cur_b;
+static u8 rakuen_last_rmp = 0xFF;
+static u8 rakuen_last_blnk = 0xFF;
+
+
 struct max77705_rgb {
 	struct led_classdev led[4];
 	struct i2c_client *i2c;
@@ -177,6 +187,14 @@ static void max77705_rgb_set(struct led_classdev *led_cdev,
 			return;
 		}
 	}
+}
+
+static void max77705_rgb_set_ext(struct led_classdev *led_cdev,
+				unsigned int brightness)
+{
+	if (rakuen_override)
+		return;
+	max77705_rgb_set(led_cdev, brightness);
 }
 
 static void max77705_rgb_set_state(struct led_classdev *led_cdev,
@@ -502,6 +520,75 @@ static struct max77705_rgb_platform_data
 }
 #endif
 
+static u8 rakuen_ramp_encode(unsigned int ms)
+{
+	unsigned int val;
+
+	if (ms <= 800)
+		val = ms / 100;
+	else
+		val = 8 + (ms - 800) / 200;
+
+	if (val > 15)
+		val = 15;
+	return (u8)val;
+}
+
+static int rakuen_rgb_apply_hw(struct max77705_rgb *rgb,
+			       u8 r, u8 g, u8 b,
+			       u8 mode_r, u8 mode_g, u8 mode_b,
+			       unsigned int on_ms, unsigned int off_ms,
+			       unsigned int ramp_up_ms, unsigned int ramp_dn_ms,
+			       bool reset_first)
+{
+	u8 rmp_val, blnk_val, led_en = 0;
+	int ret = 0;
+
+	mutex_lock(&rakuen_led_lock);
+
+	if (reset_first) {
+		max77705_update_reg(rgb->i2c, MAX77705_RGBLED_REG_LEDEN, 0, 0xff);
+		rakuen_last_rmp = 0xFF;
+		rakuen_last_blnk = 0xFF;
+	}
+
+	rmp_val = (rakuen_ramp_encode(ramp_up_ms) << 4) |
+		  rakuen_ramp_encode(ramp_dn_ms);
+	blnk_val = (LEDBLNK_ON(on_ms) << 4) | LEDBLNK_OFF(off_ms);
+
+	if (rmp_val != rakuen_last_rmp) {
+		ret = max77705_write_reg(rgb->i2c, MAX77705_RGBLED_REG_LEDRMP, rmp_val);
+		if (ret == 0)
+			rakuen_last_rmp = rmp_val;
+	}
+	if (blnk_val != rakuen_last_blnk) {
+		ret = max77705_write_reg(rgb->i2c, MAX77705_RGBLED_REG_LEDBLNK, blnk_val);
+		if (ret == 0)
+			rakuen_last_blnk = blnk_val;
+	}
+
+	if (r && mode_r) {
+		max77705_write_reg(rgb->i2c, MAX77705_RGBLED_REG_LED0BRT + RED, r);
+		led_en |= (mode_r & 0x3) << (2 * RED);
+	}
+	if (g && mode_g) {
+		max77705_write_reg(rgb->i2c, MAX77705_RGBLED_REG_LED0BRT + GREEN, g);
+		led_en |= (mode_g & 0x3) << (2 * GREEN);
+	}
+	if (b && mode_b) {
+		max77705_write_reg(rgb->i2c, MAX77705_RGBLED_REG_LED0BRT + BLUE, b);
+		led_en |= (mode_b & 0x3) << (2 * BLUE);
+	}
+
+	ret = max77705_update_reg(rgb->i2c, MAX77705_RGBLED_REG_LEDEN, led_en, 0xff);
+	rakuen_cur_r = (r && mode_r) ? r : 0;
+	rakuen_cur_g = (g && mode_g) ? g : 0;
+	rakuen_cur_b = (b && mode_b) ? b : 0;
+
+	mutex_unlock(&rakuen_led_lock);
+	return ret;
+}
+
 static void max77705_rgb_reset(struct device *dev)
 {
 	struct max77705_rgb *max77705_rgb = dev_get_drvdata(dev);
@@ -511,6 +598,11 @@ static void max77705_rgb_reset(struct device *dev)
 	max77705_rgb_set_state(&max77705_rgb->led[BLUE], LED_OFF, LED_DISABLE);
 	max77705_rgb_ramp(dev, 0, 0);
 	max77705_rgb_blink(dev, 0, 0);
+	rakuen_cur_r = 0;
+	rakuen_cur_g = 0;
+	rakuen_cur_b = 0;
+	rakuen_last_rmp = 0xFF;
+	rakuen_last_blnk = 0xFF;
 }
 
 static ssize_t show_max77705_rgb_lowpower(struct device *dev,
@@ -582,6 +674,9 @@ static ssize_t store_max77705_rgb_pattern(struct device *dev,
 	struct max77705_rgb *max77705_rgb = dev_get_drvdata(dev);
 	unsigned int mode = 0;
 	int ret;
+
+	if (rakuen_override)
+		return count;
 
 	ret = sscanf(buf, "%1d", &mode);
 	if (ret == 0) {
@@ -684,6 +779,9 @@ static ssize_t store_max77705_rgb_blink(struct device *dev,
 	int led_num = 0;
 	int ret;
 
+	if (rakuen_override)
+		return count;
+
 	ret = sscanf(buf, "0x%8x %5d %5d", &led_brightness,
 					&delay_on_time, &delay_off_time);
 	if (ret == 0) {
@@ -777,6 +875,12 @@ static ssize_t store_max77705_rgb_blink(struct device *dev,
 	max77705_rgb_ramp(dev, led_fade_time_up, led_fade_time_down);
 	max77705_rgb_blink(dev, delay_on_time, delay_off_time);
 
+	if (rakuen_fade_ms > 0) {
+		u8 rmp = (rakuen_ramp_encode(rakuen_fade_ms) << 4) |
+			 rakuen_ramp_encode(rakuen_fade_ms);
+		max77705_write_reg(max77705_rgb->i2c,
+				   MAX77705_RGBLED_REG_LEDRMP, rmp);
+	}
 	ret = max77705_update_reg(max77705_rgb->i2c, MAX77705_RGBLED_REG_LEDEN, led_en, 0xff);
 	if (ret < 0)
 		dev_err(dev, "can't write FLASH_EN : %d\n", ret);
@@ -794,6 +898,9 @@ static ssize_t store_led_r(struct device *dev,
 	struct max77705_rgb *max77705_rgb = dev_get_drvdata(dev);
 	unsigned int brightness;
 	int ret;
+
+	if (rakuen_override)
+		return count;
 
 	ret = kstrtouint(buf, 0, &brightness);
 	if (ret != 0) {
@@ -817,6 +924,9 @@ static ssize_t store_led_g(struct device *dev,
 	unsigned int brightness;
 	int ret;
 
+	if (rakuen_override)
+		return count;
+
 	ret = kstrtouint(buf, 0, &brightness);
 	if (ret != 0) {
 		dev_err(dev, "fail to get brightness.\n");
@@ -838,6 +948,9 @@ static ssize_t store_led_b(struct device *dev,
 	struct max77705_rgb *max77705_rgb = dev_get_drvdata(dev);
 	unsigned int brightness;
 	int ret;
+
+	if (rakuen_override)
+		return count;
 
 	ret = kstrtouint(buf, 0, &brightness);
 	if (ret != 0) {
@@ -913,6 +1026,9 @@ static ssize_t led_blink_store(struct device *dev,
 	struct max77705_rgb *max77705_rgb = dev_get_drvdata(dev->parent);
 	unsigned int blink_set;
 	int ret;
+
+	if (rakuen_override)
+		return count;
 
 	ret = sscanf(buf, "%1d", &blink_set);
 	if (!ret) {
@@ -1004,6 +1120,130 @@ static ssize_t led_fade_time_down_store(struct device *dev,
 }
 
 
+
+/* Rakuen9810 LED Studio sysfs nodes */
+static ssize_t show_rakuen_override(struct device *dev,
+			struct device_attribute *attr, char *buf)
+{
+	return snprintf(buf, RGB_BUFSIZE, "%u\n", rakuen_override);
+}
+
+static ssize_t store_rakuen_override(struct device *dev,
+			struct device_attribute *devattr,
+			const char *buf, size_t count)
+{
+	unsigned int val;
+
+	if (kstrtouint(buf, 0, &val))
+		return count;
+
+	rakuen_override = val ? 1 : 0;
+	if (!rakuen_override)
+		max77705_rgb_reset(dev);
+
+	return count;
+}
+
+static ssize_t show_rakuen_fade(struct device *dev,
+			struct device_attribute *attr, char *buf)
+{
+	return snprintf(buf, RGB_BUFSIZE, "%u\n", rakuen_fade_ms);
+}
+
+static ssize_t store_rakuen_fade(struct device *dev,
+			struct device_attribute *devattr,
+			const char *buf, size_t count)
+{
+	unsigned int val;
+
+	if (kstrtouint(buf, 0, &val))
+		return count;
+
+	if (val > 2200)
+		val = 2200;
+	rakuen_fade_ms = val;
+	return count;
+}
+
+static ssize_t show_rakuen_rgb(struct device *dev,
+			struct device_attribute *attr, char *buf)
+{
+	return snprintf(buf, RGB_BUFSIZE, "%u %u %u\n",
+			rakuen_cur_r, rakuen_cur_g, rakuen_cur_b);
+}
+
+static ssize_t store_rakuen_rgb(struct device *dev,
+			struct device_attribute *devattr,
+			const char *buf, size_t count)
+{
+	struct max77705_rgb *rgb = dev_get_drvdata(dev);
+	unsigned int r = 0, g = 0, b = 0;
+
+	if (sscanf(buf, "%u %u %u", &r, &g, &b) != 3)
+		return count;
+
+	if (r > 255) r = 255;
+	if (g > 255) g = 255;
+	if (b > 255) b = 255;
+
+	rakuen_rgb_apply_hw(rgb, (u8)r, (u8)g, (u8)b,
+			    r ? LED_ALWAYS_ON : LED_DISABLE,
+			    g ? LED_ALWAYS_ON : LED_DISABLE,
+			    b ? LED_ALWAYS_ON : LED_DISABLE,
+			    0, 0, 0, 0, false);
+	return count;
+}
+
+static ssize_t store_rakuen_hw_effect(struct device *dev,
+			struct device_attribute *devattr,
+			const char *buf, size_t count)
+{
+	struct max77705_rgb *rgb = dev_get_drvdata(dev);
+	unsigned int r = 0, g = 0, b = 0;
+	unsigned int on_ms = 500, off_ms = 500, rup = 800, rdn = 800;
+
+	if (sscanf(buf, "%u %u %u %u %u %u %u",
+		   &r, &g, &b, &on_ms, &off_ms, &rup, &rdn) < 7)
+		return count;
+
+	if (r > 255) r = 255;
+	if (g > 255) g = 255;
+	if (b > 255) b = 255;
+
+	rakuen_rgb_apply_hw(rgb, (u8)r, (u8)g, (u8)b,
+			    r ? LED_BLINK : LED_DISABLE,
+			    g ? LED_BLINK : LED_DISABLE,
+			    b ? LED_BLINK : LED_DISABLE,
+			    on_ms, off_ms, rup, rdn, true);
+	return count;
+}
+
+static ssize_t store_rakuen_dual_effect(struct device *dev,
+			struct device_attribute *devattr,
+			const char *buf, size_t count)
+{
+	struct max77705_rgb *rgb = dev_get_drvdata(dev);
+	unsigned int r = 0, g = 0, b = 0;
+	unsigned int mr = 0, mg = 0, mb = 0;
+	unsigned int on_ms = 500, off_ms = 500, rup = 800, rdn = 800;
+
+	if (sscanf(buf, "%u %u %u %u %u %u %u %u %u %u",
+		   &r, &g, &b, &mr, &mg, &mb, &on_ms, &off_ms, &rup, &rdn) < 10)
+		return count;
+
+	if (r > 255) r = 255;
+	if (g > 255) g = 255;
+	if (b > 255) b = 255;
+	if (mr > 2) mr = 2;
+	if (mg > 2) mg = 2;
+	if (mb > 2) mb = 2;
+
+	rakuen_rgb_apply_hw(rgb, (u8)r, (u8)g, (u8)b,
+			    (u8)mr, (u8)mg, (u8)mb,
+			    on_ms, off_ms, rup, rdn, true);
+	return count;
+}
+
 /* permission for sysfs node */
 static DEVICE_ATTR(delay_on, 0640, led_delay_on_show, led_delay_on_store);
 static DEVICE_ATTR(delay_off, 0640, led_delay_off_show, led_delay_off_store);
@@ -1023,6 +1263,11 @@ static DEVICE_ATTR(led_pattern, 0660, show_max77705_rgb_pattern, store_max77705_
 static DEVICE_ATTR(led_blink, 0660, show_max77705_rgb_blink,  store_max77705_rgb_blink);
 static DEVICE_ATTR(led_brightness, 0660, show_max77705_rgb_brightness, store_max77705_rgb_brightness);
 static DEVICE_ATTR(led_lowpower, 0660, show_max77705_rgb_lowpower,  store_max77705_rgb_lowpower);
+static DEVICE_ATTR(rakuen_override, 0660, show_rakuen_override, store_rakuen_override);
+static DEVICE_ATTR(rakuen_fade, 0660, show_rakuen_fade, store_rakuen_fade);
+static DEVICE_ATTR(rakuen_rgb, 0660, show_rakuen_rgb, store_rakuen_rgb);
+static DEVICE_ATTR(rakuen_hw_effect, 0220, NULL, store_rakuen_hw_effect);
+static DEVICE_ATTR(rakuen_dual_effect, 0220, NULL, store_rakuen_dual_effect);
 #endif
 
 static struct attribute *led_class_attrs[] = {
@@ -1045,6 +1290,11 @@ static struct attribute *sec_led_attributes[] = {
 	&dev_attr_led_blink.attr,
 	&dev_attr_led_brightness.attr,
 	&dev_attr_led_lowpower.attr,
+	&dev_attr_rakuen_override.attr,
+	&dev_attr_rakuen_fade.attr,
+	&dev_attr_rakuen_rgb.attr,
+	&dev_attr_rakuen_hw_effect.attr,
+	&dev_attr_rakuen_dual_effect.attr,
 	&dev_attr_led_fade.attr,
 	&dev_attr_led_fade_time_up.attr,
 	&dev_attr_led_fade_time_down.attr,
@@ -1097,7 +1347,7 @@ static int max77705_rgb_probe(struct platform_device *pdev)
 
 		strncpy(p, name, strlen(name));
 		max77705_rgb->led[i].name = p;
-		max77705_rgb->led[i].brightness_set = max77705_rgb_set;
+		max77705_rgb->led[i].brightness_set = max77705_rgb_set_ext;
 		max77705_rgb->led[i].brightness_get = max77705_rgb_get;
 		max77705_rgb->led[i].max_brightness = LED_MAX_CURRENT;
 
