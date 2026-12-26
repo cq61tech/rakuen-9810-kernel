@@ -57,7 +57,7 @@ Each ZIP contains **12 kernel builds** (`4 ROM targets x 3 variants`). Before th
 
 ## Rakuen Kernel Manager (RKM)
 
-Companion app: **[Rakuen Kernel Manager](https://github.com/cq61tech/Rakuen-Kernel-Manager)** (`io.github.cq61tech.rkm`, paired with `v0.1.4` for Rakuen9810Kernel `v1.2.4`).
+Companion app: **[Rakuen Kernel Manager](https://github.com/cq61tech/Rakuen-Kernel-Manager)** (`io.github.cq61tech.rkm`, paired with `v0.1.5` for Rakuen9810Kernel `v1.2.6`).
 
 - **Vanilla:** Ships without built-in root, so RKM tuning requires separate root (Magisk, APatch, etc.).
 - **BakaSU:** Install RKM after booting and grant root access.
@@ -106,7 +106,7 @@ You do not need a Linux PC to build your own ZIPs.
 
 | Input | Options | Notes |
 | :--- | :--- | :--- |
-| `release_tag` | Optional (e.g. `v1.2.4`) | Leave empty for Artifacts only; set a tag to publish a GitHub Release with SHA256 hashes |
+| `release_tag` | Optional (e.g. `v1.2.6`) | Leave empty for Artifacts only; set a tag to publish a GitHub Release with SHA256 hashes |
 | `devices` | `All`, `star2lte`, `starlte`, `crownlte` | `All` produces all 3 device ANI ZIPs |
 | `variant` | `All`, `Vanilla`, `BakaSU`, `SuSFS` | `All` bundles all three variants |
 | `include_aosp` | `true` / `false` | Bundles Android 13-14 and Android 15-17 AOSP builds |
@@ -114,7 +114,7 @@ You do not need a Linux PC to build your own ZIPs.
 | `include_oneui8` | `true` / `false` | Bundles One UI 8 (Android 16) |
 | `selinux` | `Enforcing`, `Permissive` | SELinux mode for One UI builds |
 | `compiler` | `clang18`, `clang20` | LLVM Clang toolchain for One UI builds |
-| `rkm_version` | Optional (default `v0.1.4`) | RKM version displayed in installer notices |
+| `rkm_version` | Optional (default `v0.1.5`) | RKM version displayed in installer notices |
 | `no_welcome_icon` | `true` / `false` | Hides the welcome screen icon |
 
 Running everything with defaults triggers **36 parallel compile jobs** (18 AOSP + 18 One UI; GitHub Free queues beyond 20 concurrent runners automatically) and packages all 3 device ANI ZIPs.
