@@ -157,7 +157,7 @@ jobs:
             CROSS_COMPILE_ARM32=arm-linux-androideabi- \
             exynos9810-${{ matrix.device }}_defconfig
 
-          KVER="${{ inputs.release_tag }}"; [ -z "$KVER" ] && KVER="v1.2.1"
+          KVER="${{ inputs.release_tag }}"; [ -z "$KVER" ] && KVER="v1.2.6"
           ./scripts/config --file out/.config --set-str CONFIG_LOCALVERSION "-Rakuen9810-${KVER}-${EDITION}-${VARIANT}"
           ./scripts/config --file out/.config --disable CONFIG_LOCALVERSION_AUTO
 

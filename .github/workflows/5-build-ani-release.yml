@@ -335,6 +335,7 @@ jobs:
 
       - name: Compile One UI Kernel & DTB
         env:
+          KVER: ${{ needs.setup.outputs.version_label }}
           ONEUI: ${{ matrix.oneui }}
           VARIANT: ${{ matrix.variant }}
           DEVICE: ${{ matrix.device }}
@@ -471,7 +472,7 @@ jobs:
           CONFIG_ZRAM_DEFAULT_COMP_ALGORITHM="lz4"
           ZRAM_EOF
 
-          export LOCALVERSION="-Rakuen9810-${ONEUI}-${VARIANT}${SE_TAG}"
+          export LOCALVERSION="-Rakuen9810-${KVER}-${ONEUI}-${VARIANT}${SE_TAG}"
           make ARCH=arm64 CC=clang tmp_defconfig
           grep -q "^CONFIG_BPF_SYSCALL=y$" .config || { echo "CONFIG_BPF_SYSCALL kapali"; exit 1; }
           grep -q "^CONFIG_ZRAM=y$" .config || { echo "CONFIG_ZRAM kapali"; exit 1; }
