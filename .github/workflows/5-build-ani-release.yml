@@ -54,7 +54,7 @@ on:
       rkm_version:
         description: "RKM version shown in installer notices"
         required: false
-        default: "v0.1.4"
+        default: "v0.1.5"
       no_welcome_icon:
         description: "Hide welcome screen icon"
         type: boolean
@@ -252,7 +252,8 @@ jobs:
 
           mkdir -p ../staged_out
           cp out/arch/arm64/boot/Image ../staged_out/Image
-          [ -f out/arch/arm64/boot/dt.img ] && cp out/arch/arm64/boot/dt.img ../staged_out/dt.img
+          test -f out/arch/arm64/boot/dt.img || { echo "dt.img failed to compile"; exit 1; }
+          cp -f out/arch/arm64/boot/dt.img ../staged_out/dt.img
           ls -lh ../staged_out/
 
       - name: Upload AOSP Raw Output
@@ -461,9 +462,21 @@ jobs:
             echo "# CONFIG_KSU is not set" >> arch/arm64/configs/tmp_defconfig
           fi
 
+          cat << 'ZRAM_EOF' >> arch/arm64/configs/tmp_defconfig
+          CONFIG_ZRAM=y
+          CONFIG_CRYPTO_LZ4=y
+          CONFIG_CRYPTO_ZSTD=y
+          CONFIG_ZSTD_COMPRESS=y
+          CONFIG_ZSTD_DECOMPRESS=y
+          CONFIG_ZRAM_DEFAULT_COMP_ALGORITHM="lz4"
+          ZRAM_EOF
+
           export LOCALVERSION="-Rakuen9810-${ONEUI}-${VARIANT}${SE_TAG}"
           make ARCH=arm64 CC=clang tmp_defconfig
           grep -q "^CONFIG_BPF_SYSCALL=y$" .config || { echo "CONFIG_BPF_SYSCALL kapali"; exit 1; }
+          grep -q "^CONFIG_ZRAM=y$" .config || { echo "CONFIG_ZRAM kapali"; exit 1; }
+          grep -q "^CONFIG_CRYPTO_ZSTD=y$" .config || { echo "CONFIG_CRYPTO_ZSTD kapali"; exit 1; }
+          grep -E "^(CONFIG_ZRAM|CONFIG_CRYPTO_ZSTD|CONFIG_ZSTD_COMPRESS|CONFIG_ZSTD_DECOMPRESS|CONFIG_CRYPTO_LZ4|CONFIG_ZRAM_DEFAULT_COMP_ALGORITHM|CONFIG_IKCONFIG_PROC)=" .config || true
           if [ "$VARIANT" = "BakaSU" ]; then
             grep -q "^CONFIG_KSU=y$" .config || { echo "CONFIG_KSU kapali"; exit 1; }
             grep -q "^CONFIG_KSU_MANUAL_HOOK=y$" .config || { echo "CONFIG_KSU_MANUAL_HOOK kapali"; exit 1; }
@@ -535,7 +548,7 @@ jobs:
           python3 repo/installer/build_ani_ci.py \
             --device "$DEVICE" \
             --version "$VER" \
-            --rkm-ver "${RKM_VER:-v0.1.4}" \
+            --rkm-ver "${RKM_VER:-v0.1.5}" \
             --ani-zip repo/installer/ani-ak3.zip \
             --banner repo/installer/banner \
             --logo repo/installer/rakuen_logo_128.png \
@@ -543,6 +556,7 @@ jobs:
             --out-dir release_out \
             $EXTRA_ARGS
           ls -lh release_out/
+          sha256sum release_out/*.zip
 
       - name: Upload ANI ZIP Artifact
         uses: actions/upload-artifact@v4
@@ -574,6 +588,7 @@ jobs:
           set -euo pipefail
           cd final_zips
           ls -lh *.zip
+          for z in *.zip; do unzip -tq "$z"; done
           SHA_TABLE="$(sha256sum *.zip)"
           cat <<EON > ../release_notes.md
           Rakuen9810Kernel ${TAG} AROMA-Next (ANI) interactive packages for Exynos 9810 (starlte / star2lte / crownlte).
@@ -582,7 +597,7 @@ jobs:
           - **ROM Base:** One UI 7, One UI 8, or AOSP / Pixel (Android 13-17)
           - **Variant:** Vanilla, BakaSU, or SuSFS v2.3.0
 
-          Paired manager: **Rakuen Kernel Manager ${RKM_VER:-v0.1.4}**
+          Paired manager: **Rakuen Kernel Manager ${RKM_VER:-v0.1.5}**
 
           \`\`\`
           ${SHA_TABLE}

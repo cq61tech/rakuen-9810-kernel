@@ -29,7 +29,12 @@ SLOT_PREFIX_MAP = {
 }
 
 DETECT_SH = r"""#!/sbin/sh
-OUT=/tmp/rakuen_detect.prop
+if [ -d /tmp ] && [ -w /tmp ]; then
+  OUT=/tmp/rakuen_detect.prop
+else
+  mkdir -p /dev/tmp 2>/dev/null
+  OUT=/dev/tmp/rakuen_detect.prop
+fi
 um_sr=0
 um_s=0
 bp=""
@@ -110,6 +115,11 @@ theme("amoled");
 setvar("aosp_ver", file_getprop("/tmp/rakuen_detect.prop", "aosp_ver"));
 setvar("oneui_ver", file_getprop("/tmp/rakuen_detect.prop", "oneui_ver"));
 setvar("is_oneui", file_getprop("/tmp/rakuen_detect.prop", "is_oneui"));
+if getvar("aosp_ver") == "" then
+  setvar("aosp_ver", file_getprop("/dev/tmp/rakuen_detect.prop", "aosp_ver"));
+  setvar("oneui_ver", file_getprop("/dev/tmp/rakuen_detect.prop", "oneui_ver"));
+  setvar("is_oneui", file_getprop("/dev/tmp/rakuen_detect.prop", "is_oneui"));
+endif;
 setvar("det_text", "Unknown");
 if getvar("aosp_ver") != "" then
   if getvar("is_oneui") == "1" then
@@ -308,7 +318,12 @@ PATCH_VBMETA_FLAG=auto;
 . tools/ak3-aroma.sh;
 
 getp_det() {
-  [ -f /tmp/rakuen_detect.prop ] && grep "^$1=" /tmp/rakuen_detect.prop 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '\r';
+  for f in /tmp/rakuen_detect.prop /dev/tmp/rakuen_detect.prop; do
+    if [ -f "$f" ]; then
+      grep "^$1=" "$f" 2>/dev/null | head -n 1 | cut -d= -f2- | tr -d '\r'
+      return 0
+    fi
+  done
 }
 
 BL=$(getprop ro.boot.bootloader);
@@ -407,7 +422,12 @@ flash_boot;
 
 if [ "$ROM_I" = "2" ]; then
   ph=/vendor/etc/powerhint.json
-  tmp=/tmp/powerhint.json
+  if [ -d /tmp ] && [ -w /tmp ]; then
+    tmp=/tmp/powerhint.json
+  else
+    mkdir -p /dev/tmp 2>/dev/null
+    tmp=/dev/tmp/powerhint.json
+  fi
   um=0
   rw=0
   if [ ! -f "$ph" ] && mount /vendor 2>/dev/null; then
@@ -448,7 +468,7 @@ if [ "$ROM_I" = "2" ]; then
       mkdir -p /data/adb/service.d;
       cat << 'RKM_EOF' > /data/adb/service.d/99-rakuen-handshake.sh
 #!/system/bin/sh
-if ! (zcat /proc/config.gz 2>/dev/null || gzip -dc /proc/config.gz 2>/dev/null) | grep -qi "Rakuen"; then
+if ! grep -qi "Rakuen" /proc/version 2>/dev/null && ! [ -d /sys/kernel/rakuen_thermal ] && ! (zcat /proc/config.gz 2>/dev/null || gzip -dc /proc/config.gz 2>/dev/null) | grep -qi "Rakuen"; then
   rm -f "$0"
   exit 0
 fi
@@ -474,11 +494,12 @@ if pm path io.github.cq61tech.rkm >/dev/null 2>&1; then
   echo 1000 > /sys/devices/system/cpu/cpufreq/policy4/schedutil/up_rate_limit_us 2>/dev/null
   echo 1000 > /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us 2>/dev/null
   echo 0 > "$MALI/dvfs_max_lock" 2>/dev/null
-  echo 598000 > /sys/kernel/gpu/gpu_max_clock 2>/dev/null
+  GPU_MAX=$(awk '{for(i=1;i<=NF;i++) if($i~/^[0-9]+$/ && $i>100000) print $i}' "$MALI/dvfs_table" 2>/dev/null | sort -nr | head -n 1)
+  [ -n "$GPU_MAX" ] && echo "$GPU_MAX" > /sys/kernel/gpu/gpu_max_clock 2>/dev/null
   echo 78 > "$MALI/highspeed_load" 2>/dev/null
   echo 20 > "$MALI/polling_speed" 2>/dev/null
   for b in /sys/block/sda /sys/block/sdb /sys/block/sdc /sys/block/mmcblk0; do
-    [ -f "$b/queue/scheduler" ] && echo deadline > "$b/queue/scheduler" 2>/dev/null
+    [ -f "$b/queue/scheduler" ] && grep -qw cfq "$b/queue/scheduler" && echo cfq > "$b/queue/scheduler" 2>/dev/null
   done
   echo 100 > /proc/sys/vm/swappiness 2>/dev/null
   echo 60 > /proc/sys/vm/vfs_cache_pressure 2>/dev/null
@@ -542,7 +563,7 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--device", required=True, choices=sorted(MODEL_MAP))
     ap.add_argument("--version", required=True)
-    ap.add_argument("--rkm-ver", default="v0.1.4")
+    ap.add_argument("--rkm-ver", default="v0.1.5")
     ap.add_argument("--ani-zip", required=True)
     ap.add_argument("--banner", required=True)
     ap.add_argument("--logo", required=True)
