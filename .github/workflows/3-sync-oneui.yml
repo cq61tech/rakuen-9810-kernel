@@ -12,6 +12,11 @@ on:
           - oneui7
         default: both
         required: true
+      confirm_force_overwrite:
+        description: "Force-overwrite One UI branches (wipes Rakuen commits!)"
+        type: boolean
+        default: false
+        required: false
 
 permissions:
   contents: write
@@ -24,8 +29,13 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TARGET: ${{ inputs.target }}
+          CONFIRM_OVERWRITE: ${{ inputs.confirm_force_overwrite }}
         run: |
           set -euo pipefail
+          if [ "${CONFIRM_OVERWRITE:-false}" != "true" ]; then
+            echo "Aborted: force-push overwrites Rakuen commits. Set confirm_force_overwrite=true."
+            exit 1
+          fi
 
           sync_branch() {
             local SRC="$1"

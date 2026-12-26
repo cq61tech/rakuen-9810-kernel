@@ -357,7 +357,12 @@ jobs:
           flash_boot;
 
           ph=/vendor/etc/powerhint.json
-          tmp=/tmp/powerhint.json
+          if [ -d /tmp ] && [ -w /tmp ]; then
+            tmp=/tmp/powerhint.json
+          else
+            mkdir -p /dev/tmp 2>/dev/null
+            tmp=/dev/tmp/powerhint.json
+          fi
           um=0
           rw=0
           if [ ! -f "$ph" ] && mount /vendor 2>/dev/null; then
