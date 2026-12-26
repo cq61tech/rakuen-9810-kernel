@@ -155,6 +155,12 @@ GPEX_STATIC ssize_t set_max_lock_dvfs(const char *buf, size_t count)
 			return -ENOENT;
 		}
 
+		if (clock == 572000 && gpex_clock_get_max_clock() > 572000) {
+			clk_info->user_max_lock_input = 0;
+			gpex_clock_lock_clock(GPU_CLOCK_MAX_UNLOCK, SYSFS_LOCK, 0);
+			return count;
+		}
+
 		clk_info->user_max_lock_input = clock;
 
 		clock = gpex_get_valid_gpu_clock(clock, false);
