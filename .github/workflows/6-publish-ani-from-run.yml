@@ -1,0 +1,69 @@
+name: "6. Publish ANI Release from Run"
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Workflow run ID containing Rakuen9810-ANI-* artifacts"
+        required: true
+        type: string
+      release_tag:
+        description: "GitHub Release tag (e.g. v1.2.6)"
+        required: true
+        type: string
+      rkm_version:
+        description: "RKM version shown in release notes"
+        required: false
+        default: "v0.1.5"
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    name: Publish ${{ inputs.release_tag }} from Run ${{ inputs.run_id }}
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Download Artifacts and Publish Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ inputs.run_id }}
+          TAG: ${{ inputs.release_tag }}
+          RKM_VER: ${{ inputs.rkm_version }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          TARGET_SHA="$(gh run view "$RUN_ID" -R "$REPO" --json headSha -q .headSha)"
+          test -n "$TARGET_SHA"
+          rm -rf raw_zips flat_zips
+          mkdir -p raw_zips flat_zips
+          gh run download "$RUN_ID" -R "$REPO" -p "Rakuen9810-ANI-*" -D raw_zips
+          find raw_zips -type f -name '*.zip' -exec mv -f -t flat_zips {} +
+          cd flat_zips
+          ls -lh *.zip
+          for z in *.zip; do unzip -tq "$z"; done
+          SHA_TABLE="$(sha256sum *.zip)"
+          cat <<EON > ../release_notes.md
+          Rakuen9810Kernel ${TAG} AROMA-Next (ANI) interactive packages for Exynos 9810 (starlte / star2lte / crownlte).
+
+          Each ZIP includes automatic ROM/version detection and lets you pick:
+          - **ROM Base:** One UI 7, One UI 8, or AOSP / Pixel (Android 13-17)
+          - **Variant:** Vanilla, BakaSU, or SuSFS v2.3.0
+
+          Paired manager: **Rakuen Kernel Manager ${RKM_VER:-v0.1.5}**
+
+          \`\`\`
+          ${SHA_TABLE}
+          \`\`\`
+          EON
+          if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
+            gh release upload "$TAG" *.zip -R "$REPO" --clobber
+            gh release edit "$TAG" -R "$REPO" --notes-file ../release_notes.md
+          else
+            gh release create "$TAG" *.zip -R "$REPO" \
+              --target "$TARGET_SHA" \
+              --title "Rakuen9810Kernel ${TAG}" \
+              --notes-file ../release_notes.md
+          fi
