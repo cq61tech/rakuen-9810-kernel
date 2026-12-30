@@ -237,6 +237,10 @@ jobs:
             ./scripts/config --file out/.config --enable CONFIG_RAKUEN_MODERN_BPF_SPOOF
           fi
 
+          if [ "$VARIANT" = "SuSFS" ]; then
+            ./scripts/config --file out/.config --disable CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER
+          fi
+
           make O=out ARCH=arm64 CC=clang \
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-android- \
