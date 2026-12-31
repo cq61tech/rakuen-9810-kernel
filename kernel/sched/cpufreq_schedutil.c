@@ -883,6 +883,11 @@ static int sugov_init(struct cpufreq_policy *policy)
                 }
 	}
 
+	if (tunables->up_rate_limit_us < 10000)
+		tunables->up_rate_limit_us = 10000;
+	if (tunables->down_rate_limit_us < 15000)
+		tunables->down_rate_limit_us = 15000;
+
 	tunables->iowait_boost_enable = policy->iowait_boost_enable;
 
 	policy->governor_data = sg_policy;
