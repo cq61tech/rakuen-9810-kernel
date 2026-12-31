@@ -491,8 +491,10 @@ if pm path io.github.cq61tech.rkm >/dev/null 2>&1; then
   echo 8 > /sys/power/cpuhotplug/max_online_cpu 2>/dev/null
   echo 2886000 > /sys/devices/system/cpu/cpu4/cpufreq/scaling_max_freq 2>/dev/null
   echo 1950000 > /sys/devices/system/cpu/cpu0/cpufreq/scaling_max_freq 2>/dev/null
-  echo 1000 > /sys/devices/system/cpu/cpufreq/policy4/schedutil/up_rate_limit_us 2>/dev/null
-  echo 1000 > /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us 2>/dev/null
+  echo 10000 > /sys/devices/system/cpu/cpufreq/policy4/schedutil/up_rate_limit_us 2>/dev/null
+  echo 15000 > /sys/devices/system/cpu/cpufreq/policy4/schedutil/down_rate_limit_us 2>/dev/null
+  echo 10000 > /sys/devices/system/cpu/cpufreq/policy0/schedutil/up_rate_limit_us 2>/dev/null
+  echo 20000 > /sys/devices/system/cpu/cpufreq/policy0/schedutil/down_rate_limit_us 2>/dev/null
   echo 0 > "$MALI/dvfs_max_lock" 2>/dev/null
   GPU_MAX=$(awk '{for(i=1;i<=NF;i++) if($i~/^[0-9]+$/ && $i>100000) print $i}' "$MALI/dvfs_table" 2>/dev/null | sort -nr | head -n 1)
   [ -n "$GPU_MAX" ] && echo "$GPU_MAX" > /sys/kernel/gpu/gpu_max_clock 2>/dev/null
