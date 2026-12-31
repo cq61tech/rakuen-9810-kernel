@@ -10731,7 +10731,7 @@
 				};
 
 				big-control-temp {
-					temperature = <83000>;
+					temperature = <80000>;
 					hysteresis = <5000>;
 					type = "passive";
 					linux,phandle = <328>;
@@ -10941,7 +10941,7 @@
 				};
 
 				gpu-control-temp {
-					temperature = <88000>;
+					temperature = <83000>;
 					hysteresis = <5000>;
 					type = "passive";
 					linux,phandle = <341>;
@@ -13613,20 +13613,20 @@
 		battery,check_adc_min = <0>;
 		battery,ovp_uvlo_check_type = <3>;
 		battery,temp_check_count = <1>;
-		battery,temp_highlimit_threshold_event = <800>;
-		battery,temp_highlimit_recovery_event = <750>;
+		battery,temp_highlimit_threshold_event = <600>;
+		battery,temp_highlimit_recovery_event = <550>;
 		battery,temp_high_threshold_event = <500>;
 		battery,temp_high_recovery_event = <450>;
 		battery,temp_low_threshold_event = <0>;
 		battery,temp_low_recovery_event = <50>;
-		battery,temp_highlimit_threshold_normal = <800>;
-		battery,temp_highlimit_recovery_normal = <750>;
+		battery,temp_highlimit_threshold_normal = <600>;
+		battery,temp_highlimit_recovery_normal = <550>;
 		battery,temp_high_threshold_normal = <500>;
 		battery,temp_high_recovery_normal = <450>;
 		battery,temp_low_threshold_normal = <0>;
 		battery,temp_low_recovery_normal = <50>;
-		battery,temp_highlimit_threshold_lpm = <800>;
-		battery,temp_highlimit_recovery_lpm = <750>;
+		battery,temp_highlimit_threshold_lpm = <600>;
+		battery,temp_highlimit_recovery_lpm = <550>;
 		battery,temp_high_threshold_lpm = <500>;
 		battery,temp_high_recovery_lpm = <450>;
 		battery,temp_low_threshold_lpm = <0>;
