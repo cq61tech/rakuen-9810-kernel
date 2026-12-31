@@ -14,6 +14,7 @@
 #include "include/sec_battery_dt.h"
 
 #include <linux/sec_ext.h>
+#include <linux/reboot.h>
 #include <linux/sec_debug.h>
 
 #if defined(CONFIG_SEC_ABC)
@@ -1893,7 +1894,8 @@ static bool sec_bat_temperature_check(
 	}
 	pre_health = battery->health;
 
-	if (battery->pdata->usb_thermal_source && (battery->usb_temp >= battery->temp_highlimit_threshold)) {
+	if ((battery->pdata->usb_thermal_source && (battery->usb_temp >= battery->temp_highlimit_threshold)) ||
+			(temp_value >= battery->temp_highlimit_threshold)) {
 		if (battery->health != POWER_SUPPLY_HEALTH_OVERHEATLIMIT) {
 			if (battery->temp_highlimit_cnt <
 			    battery->pdata->temp_check_count) {
@@ -1906,8 +1908,9 @@ static bool sec_bat_temperature_check(
 				"%s: usb therm highlimit count = %d\n",
 				__func__, battery->temp_highlimit_cnt);
 		}
-	} else if (battery->pdata->usb_thermal_source && (battery->usb_temp > battery->temp_highlimit_recovery)
-		&& (battery->health == POWER_SUPPLY_HEALTH_OVERHEATLIMIT)) {
+	} else if ((battery->health == POWER_SUPPLY_HEALTH_OVERHEATLIMIT) &&
+			((battery->pdata->usb_thermal_source && (battery->usb_temp > battery->temp_highlimit_recovery)) ||
+			 (temp_value > battery->temp_highlimit_recovery))) {
 			dev_err(battery->dev,
 				"%s: usb therm highlimit \n",__func__);
 	} else if (temp_value >= battery->temp_highlimit_threshold && !battery->pdata->usb_thermal_source) {
@@ -1924,8 +1927,9 @@ static bool sec_bat_temperature_check(
 				__func__, battery->temp_highlimit_cnt);
 		}
 	} else if (temp_value >= battery->temp_high_threshold) {
-		if (battery->health == POWER_SUPPLY_HEALTH_OVERHEATLIMIT && !battery->pdata->usb_thermal_source) {
-			if (temp_value <= battery->temp_highlimit_recovery) {
+		if (battery->health == POWER_SUPPLY_HEALTH_OVERHEATLIMIT) {
+			if (temp_value <= battery->temp_highlimit_recovery &&
+			    (!battery->pdata->usb_thermal_source || battery->usb_temp <= battery->temp_highlimit_recovery)) {
 				if (battery->temp_recover_cnt <
 				    battery->pdata->temp_check_count) {
 					battery->temp_recover_cnt++;
@@ -2012,6 +2016,26 @@ static bool sec_bat_temperature_check(
 		dev_info(battery->dev, "%s, health_change true\n", __func__);
 	} else {
 		battery->health_change = false;
+	}
+
+	if (battery->temperature >= 630) {
+		static bool rakuen_crit_shutdown;
+
+		sec_bat_set_charge(battery, SEC_BAT_CHG_MODE_BUCK_OFF);
+		if (is_hv_afc_wire_type(battery->cable_type) && !battery->vbus_limit) {
+#if defined(CONFIG_MUIC_HV) || defined(CONFIG_SUPPORT_QC30) || defined(CONFIG_SUPPORT_HV_CTRL)
+			battery->vbus_chg_by_siop = SEC_INPUT_VOLTAGE_0V;
+			muic_afc_set_voltage(SEC_INPUT_VOLTAGE_0V);
+#endif
+			battery->vbus_limit = true;
+		}
+		if (!rakuen_crit_shutdown) {
+			rakuen_crit_shutdown = true;
+			dev_emerg(battery->dev,
+				"%s: Critical battery temp %d, powering off\n",
+				__func__, battery->temperature);
+			orderly_poweroff(true);
+		}
 	}
 
 	if ((battery->health == POWER_SUPPLY_HEALTH_OVERHEAT) ||
